@@ -89,9 +89,18 @@ def bind_personal_actions(bundle, *, team_coordination=False):
 def bind_personal_checkpoint(bundle, previous=None):
     """Only open the coordination task when an event matters to this player."""
     from .team_coordination import coordination_trigger
+    from .decision_grounding import VERSION, RESOURCE_LANDMARK_VERSION
+    from .jungle_departure import CAMP_CLOCK_VERSION
+    from .teaching_evidence import EVIDENCE_VERSION
     trigger = coordination_trigger(bundle, previous)
     result = bind_personal_actions(bundle, team_coordination=trigger['active'])
     task = result['frame']['task']
+    task['personal_grounding'] = VERSION
+    if task.get('roam_actors'):
+        task['destination_evidence'] = 'selected-destinations/v1'
+    task['resource_landmark_version'] = RESOURCE_LANDMARK_VERSION
+    task['camp_clock_version'] = CAMP_CLOCK_VERSION
+    task['teaching_evidence_version'] = EVIDENCE_VERSION
     task['team_coordination_trigger'] = trigger
     if not trigger['active']:
         task.pop('team_coordination_review', None)
@@ -99,6 +108,10 @@ def bind_personal_checkpoint(bundle, previous=None):
         # Keep the verified lane actors available for the player's ordinary matchup.
         task.pop('bottom_lane_review', None)
         task['question'] = '这一刻专注自己的兵线、站位、换血或手上的野怪。继续当前动作还是改选？'
+    if result['frame']['decision']['at_seconds'] == 0:
+        task['question'] += (' 游戏刚开始，还没有上一手。请选一个从出生后的准备阶段就能执行的开局动作，'
+                             '以及看见什么才改变开局路线。与队友集合、观察入口可以先做。'
+                             '兵到线和敌方露头只决定后来怎样对线，不是离开出生点的前提。')
     return refresh_identity(result)
 
 
@@ -130,6 +143,9 @@ def personal_context(frame):
     if states:
         result['own_state_samples'] = states
         result['own_state_scope'] = '按各条采样时刻解释。旧等级和物品可供回顾，现有购买、存活、血量与技能就绪另查。'
+    if frame['task'].get('personal_grounding'):
+        from .decision_grounding import decision_grounding
+        result['decision_grounding'] = decision_grounding(frame)
     return result
 
 

@@ -11,7 +11,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from lol_coach.movement_1622 import (OPCODE, ORIGIN, PANTHEON, TEN_PLAYER, WIRE_TO_PLAIN, _records, minion_birth, minion_class,
+from lol_coach.movement_1622 import (OPCODE, ORIGIN, PANTHEON, RED_JUNGLE_REPLAY, TEN_PLAYER, WIRE_TO_PLAIN, _records, minion_birth, minion_class,
                                      decode_paths, reviewed_ward_sources)
 from lol_coach.replay_container import container_info, packets
 
@@ -128,7 +128,7 @@ def audit(source):
     result['minions'] = dict(model_counts=dict(model_counts),complete_six_lane_cohorts=len(cohorts),births=len(births), all_six_lanes=dict(lane_counts),
         first_position_nearest_lane_matches=nearest_matches,
         first_position_nearest_team_matches=team_matches)
-    if digest not in (PANTHEON, TEN_PLAYER):
+    if digest not in (PANTHEON, TEN_PLAYER, RED_JUNGLE_REPLAY):
         return result
     wards = reviewed_ward_sources(raw)
     players = json.loads(info['metadata']['statsJson'])

@@ -1,0 +1,12 @@
+{
+  "build": "16.22.836.1077",
+  "map_id": 11,
+  "reference_fountain_points": {"100": [604, 612], "200": [14102, 14194]},
+  "point_scope": "本边泉水一个已实测的出生位，仅作开局出发区域参考；具体英雄有多个出生位。",
+  "calibration_replay_sha256": "de8bd7553e8847751f52e2877bc0b320825dc92cc8554f412d7769743cb68c7b",
+  "calibration_opcode": "0x482",
+  "calibration_sample_seconds": 0.053,
+  "scheduled_first_spawn_seconds": {"blue": 55, "red": 55, "wolves": 55, "raptors": 55, "gromp": 67, "krugs": 67},
+  "schedule_source": "https://www.leagueoflegends.com/en-us/news/game-updates/patch-26-1-notes/",
+  "schedule_basis": "官方年度开局规则，用于估时。16.22 对照局首轮两侧红、蓝、蛙的实体创建分别在53.365、53.900、63.823秒；创建不等于可攻击。"
+}

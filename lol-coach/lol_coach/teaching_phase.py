@@ -1,0 +1,136 @@
+"""Temporal meaning of decision fields passed from the agent to its local reviewer."""
+import re
+
+
+def teaching_phase(field):
+    if field.startswith('$.continuation.'):
+        return 'continuation'
+    if field.endswith(('.expected_state','.baseline_if_unchanged')) or re.search(r'\.(?:gains|costs|enemy_responses)\[\d+\]$',field):
+        return 'projection'
+    if (field.endswith(('.check_when','.switch_if','.response_cue','.return_by','.if_open','.if_denied')) or
+            re.search(r'\.(?:assumptions|preconditions|switch_conditions|abort_signals)\[\d+\]$',field)):
+        return 'trigger'
+    if field=='$.immediate_action' or field.endswith(('.role','.action','.required_action')):
+        return 'instruction'
+    return None
+
+
+DESCRIPTIONS = {
+    'projection': '这是执行所述走法之后的预期、代价或维持原状的推演。问这项变化在给定前提下是否说得通。暂停时不必已经出现它。对手未来的动作仍需条件，收益不应写成保证。单查一句时沿用所属字段的时态。',
+    'trigger': '这是玩家下一眼要核实的条件。检查玩家能否观察到它、是否违反已知规则，不要求当前就已经发生。句中另外断言的现状仍须证据。',
+    'instruction': '这是现在给玩家的下一步建议或给角色的任务。分开检查当前事实、待看的机会和将要做的动作。建议留技能并不声称已经释放、尚未释放或已经学会。',
+    'continuation': '回顾上停时对照当时已封存的建议。与本帧行动分开。不能把过去的建议理解为本人后来已照做。'
+}
+
+
+def review_context(field, *, team_plan=False):
+    phase=teaching_phase(field)
+    if team_plan and field in ('$.team_coordination.fallback','$.team_coordination.intended_action'):
+        phase='trigger' if field.endswith('.fallback') else 'instruction'
+    return dict(phase=phase,meaning=DESCRIPTIONS[phase]) if phase else None
+
+
+def authored_plans(frame,answer):
+    previous=(frame.get('task',{}).get('previous_plan') or {}).get('decision_card') or {}
+    choice=(answer.get('recommendation') or {}).get('preferred_option_id')
+    option=next((o for o in answer.get('options',[]) if o.get('id')==choice),{})
+    return {'上停建议':previous.get('immediate_action') or '','本停建议':answer.get('immediate_action') or '',
+            '本停首选':option.get('action') or ''}
+
+
+def plan_fragments(text):
+    return [s.strip() for s in re.split(r'[。；;！？\n]',text) if s.strip()]
+
+
+def cited_plan(plans, field, quote):
+    if not plans or field!='$.continuation.reason':
+        return False
+    match=re.fullmatch(r'(上停建议|本停建议|本停首选)是「([^「」。；;！？\n]+)」[。；;！？]?',quote.strip())
+    return bool(match and match[2] in plan_fragments(plans.get(match[1],'')))
+
+
+def ground_plan_intent(witness,field,quote):
+    """A paraphrase of what we recommended can be checked against the two actual decisions."""
+    plans=witness.get('authored_plans')
+    if (not plans or field!='$.continuation.reason' or not quote or
+            not re.search(r'保留.{1,42}(?:意图|原则|思路|要求)|(?:因而|因此|所以)?改选|改为(?:走|向|往|朝|先|短|停|在|观察|等|撤|回|跟)|把(?:站位|落点|目标|走法|行动).{0,9}改为',quote) or
+            re.search(r'已经|目前|现在仍|这时|本帧|显示|采样|相距|正在|已到|确定|肯定|一定|保证|\d|'
+                      r'因为|已交|未交|就绪|冷却|血量|射程|实测|实际执行|亲眼看到|\.\w',quote)):
+        return None
+    if cited_plan(plans,field,quote):
+        return None
+    labels=['上停建议','本停建议'] if re.search('保留|上停|之前|沿用',quote) else ['本停建议']
+    sentences=[]
+    for label in labels:
+        pieces=plan_fragments(plans.get(label,''))
+        if not pieces:
+            return None
+        specific=[part for part in pieces if re.search('靠|靠近|同屏|接应|回线|支援|前压|撤|拉开|推进|挪|向|往',part)]
+        part=next(iter(specific or pieces))
+        if len(part)>160 or re.search('「|」',part):
+            return None
+        sentences.append(label+'是「'+part+'」。')
+    return ''.join(sentences)
+
+def asks_for_visible_check(field, quote, *, next_observation=False):
+    """A request to inspect the player's screen makes no assertion about the answer."""
+    if not field.startswith(('$.continuation.','$.recommendation.','$.options[','$.role_assignments[',
+                             '$.open_questions[','$.team_coordination.','$.follow_through.','$.lane_plan.')):
+        return False
+    text=quote.strip().rstrip('。；;！？')
+    if next_observation and re.fullmatch(
+            r'(?:先|再)?(?:看|观察|留意|核对)(?:自己|你|队友|对手|敌人|对方|她|他)'
+            r'(?:下一步|下一拍|接下来|随后)?(?:有没有|会不会|是否|能否)'
+            r'(?:跟过来|跟上|响应|露头|出现|靠近|后撤|向前|压上|出手|停步|转向|支援)',text):
+        return True
+    topic=(r'(?:(?:下路|上路|中路|河道|野区)(?:的)?)?(?:威胁位置|对手位置|敌方位置|敌人动向|'
+           r'队友位置|队友走位|双方位置|对手动向|当前方位|相对方位|远近排序|能否接应|兵线位置|兵线走向)')
+    return bool(re.fullmatch(topic+r'(?:还)?(?:需|须|需要|要|得)(?:再|先)?(?:看画面|画面|屏幕|小地图)'
+                                r'(?:确认|核对|观察)(?:后|再)?(?:判断|决定)?',text))
+
+
+def remove_editor_comment(text):
+    return re.sub(r'(?:[ \t]*[—－]{1,3})?(?:证据不足，无法支撑该判断[，。]|原句(?:结论性过强|表述不准确)[，。])'
+                  r'[^。！？]*(?:[。！？]|$)','',text).strip() or text
+
+
+def fallback_parts(text):
+    parts=re.fullmatch(r'(.{2,140}?)[：:](.{2,90}?)[。；;！？]?',text.strip())
+    return (parts[1],parts[2]) if parts else None
+
+
+def observed_fallback(witness,field,text):
+    """An if/then contingency based only on own controls and seeing identified champions."""
+    if field!='$.team_coordination.fallback' or witness.get('teaching_integrity')!=2:
+        return False
+    parts=fallback_parts(text)
+    if not parts:
+        return False
+    cue,action=parts
+    if not re.fullmatch(r'(?:先|就)?(?:原地)?(?:停住|停步|等住|停下|收手|回撤)(?:保[QWER]|留[QWER])?'
+                        r'(?:[，,](?:不按旧方向追|不继续前压|不再往前|不追))?',action,re.I):
+        return False
+    from .relative_positions import champion_aliases
+    aliases={name.casefold() for hero in witness['heroes'].values() for name in champion_aliases(hero['name'])}
+    see=r'(?:看不到|看不见|见不到)'
+    for condition in re.split(r'[、，,]',cue):
+        condition=re.sub(r'^(?:如果|一旦|若|或是|或者|或)','',condition.strip())
+        if re.fullmatch(r'(?:本人|自己|你)(?:不能动|动不了|不能操作|无法移动)',condition):
+            continue
+        if re.match(see,condition):
+            names=re.split(r'或者|或|和|与',re.sub('^'+see,'',condition))
+            if names and all(name.strip().casefold() in aliases for name in names):
+                continue
+        sight=re.fullmatch(r'(.{1,30}?)(?:重新露头|露头|出现|靠近|后撤)',condition)
+        if not sight or sight[1].strip().casefold() not in aliases:
+            return False
+    return True
+
+
+def discarded_fallback(path,original,revised):
+    if path!=['team_coordination','fallback'] or not isinstance(original,str) or not isinstance(revised,str):
+        return False
+    if not (fallback_parts(original) or re.search('如果|一旦|否则|看不到|等不到',original)):
+        return False
+    return bool(re.search(r'(?:该|这个|上述|触发)?条件(?:并不|不|未)成立|故.{0,40}不成立|无需.{0,12}(?:停|撤|退|等)'
+                          r'|应按原方向继续推进',revised) and revised!=original)

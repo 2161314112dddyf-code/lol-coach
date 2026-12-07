@@ -5,6 +5,7 @@ from .decision_contract import MACRO_REVIEW, SUPPORT_LANE_REVIEW
 from .damage_scenario import SCENARIO_PROPERTIES
 from .player_action import actor_context, allied_paths
 from .reasoning_frame import TOOLS, canonical, digest, lookup_reference
+from .resource_forecast import CAMP_INPUT, CAMP_NAMES, WAVE_INPUT, compare_wave_plans, estimate_camp_exit
 from .review_sightings import enemy_sightings
 from .round_chain import _check_bundle, _source
 from .round_options import compare_round_options
@@ -39,6 +40,10 @@ ROUND_TOOLS = [*TOOLS,
                     'effective_armor':{'type':'number'},'effective_magic_resist':{'type':'number'},
                     **SCENARIO_PROPERTIES}}),
     _definition('compare_round_options', 'Compare leaving now, helping then leaving, and clearing the current wave or jungle camp. Jungle camp proximity alone cannot establish a living monster. Times are conditional; null is unknown.'),
+    _definition('compare_wave_plans', 'Compare leaving, last hitting, slow pushing and fast pushing one lane. Start with assumptions={} for team-visible evidence and missing inputs. Conditional intervals apply only to the current engagement.',
+                lane={'type': 'string', 'enum': ['top', 'mid', 'bot']}, assumptions=WAVE_INPUT),
+    _definition('estimate_camp_exit', 'Read the selected player’s camp fight and earlier sampled clears. Start with assumptions={}. For an engaged camp, compare duration and remaining health using explicit damage and healing intervals.',
+                camp={'type': 'string', 'enum': list(CAMP_NAMES)}, assumptions=CAMP_INPUT),
     _definition('compare_help_duration', 'Vary only the proposed seconds spent helping here. Check the delayed option against the same objective and return windows. This does not change the frozen decision or its default options.',
                 help_seconds={'type': 'number', 'minimum': 0}),
     _definition('review_round_plan', 'Read the prior plan, changes, lane coverage, patch references and statistics. team_pings lists personal communications. Use get_reference with team_pings.team_channel_lookup.reference_id to read allied Smart Ping sends; personal receipt is unknown. For bottom support also compare pressure, carry exposure and conditional roams.'),
@@ -185,6 +190,10 @@ def round_call(bundle, name, arguments):
         return ability_parameters(bundle, **arguments)
     if name == 'calculate_ability_damage' and set(arguments) == {'hits','target_id','assumptions'}:
         return ability_damage(bundle, **arguments)
+    if name == 'compare_wave_plans' and set(arguments) == {'lane', 'assumptions'}:
+        return compare_wave_plans(bundle, **arguments)
+    if name == 'estimate_camp_exit' and set(arguments) == {'camp', 'assumptions'}:
+        return estimate_camp_exit(bundle, **arguments)
     if name == 'get_reference' and set(arguments) == {'reference_id'}:
         return lookup_reference(bundle, arguments['reference_id'])
     if name == 'read_history' and set(arguments) == {'history_id'}:

@@ -85,6 +85,21 @@ def test_follow_through_connects_the_action_to_the_observation_and_both_exits(tm
     assert text.index('绕草过去') < text.index('提前占住河口') < text.index('对线搭档少人')
 
 
+def test_written_lesson_translates_wire_names_without_changing_the_sealed_decision(tmp_path):
+    step = sealed_step(tmp_path, 1, 20, 'continue_action', review_mode='brief_update')
+    card_path = tmp_path/'01/answer.json'
+    card = read(card_path)
+    card['immediate_action'] = 'Caitlyn回头就切到change_action。'
+    put(card_path, card)
+    put(tmp_path/'01/claim-review.json', dict(answer_sha256=digest(card), accepted=True))
+    (tmp_path/'01/execution.json').unlink()
+    (tmp_path/'01/execution-answer.json').unlink()
+    put(tmp_path/'manifest.json', dict(steps=[step]))
+    text = write_player_review(tmp_path).read_text(encoding='utf-8')
+    assert '女警回头就切到换个动作。' in text and 'change_action' not in text
+    assert read(card_path) == card
+
+
 def test_registered_question_must_survive_unchanged(tmp_path):
     from lol_coach.lesson_threads import register_question
 
@@ -158,6 +173,86 @@ def test_execution_stage_publishes_the_player_readout(tmp_path):
 
     finish_execution_review(tmp_path, index, None, generator_factory=lambda directory: review)
     assert '下一秒有一次移动采样。' in (tmp_path/'player-review.md').read_text(encoding='utf-8')
+    receipt = (directory/'execution-receipt.json').read_bytes()
+    finish_execution_review(tmp_path,index,None,generator_factory=lambda _: lambda _: pytest.fail('unneeded generation'))
+    assert (directory/'execution-receipt.json').read_bytes()==receipt
+    reply=read(directory/'execution-answer.json')
+    put(directory/'execution-answer.json',dict(reply,observed_actions='替换后的经过。'))
+    with pytest.raises(ValueError,match='differs from its receipt'):
+        write_player_review(tmp_path)
+
+
+def test_cloud_hindsight_limits_payload_and_binds_kills_to_actor():
+    from lol_coach.execution_review import _cloud_hindsight_request
+    ids = ('0xdeadbeef','0xbeef1234','0xfeed5678')
+    frame = dict(lineup=[dict(champion=n,entity_id=i,relation=r) for n,i,r in zip(
+        ('Pantheon','Jayce','Darius'),ids,('ally','ally','enemy'))])
+    answer = dict(immediate_action='看 F13 的移动 0xdeadbeef。',switch_if='出现接触再决定。',
+                  private_path='never-share',frame_id='private-frame')
+    actual = dict(decision_at=10,observed_through=24,player_entity_id=ids[0],source_sha256='never-share',
+                  actual={'original-receipt':dict(kind='public_kill',time_seconds=20,available_at_seconds=21,
+                                                killer='Jayce',victim='Darius',source='never-share')})
+    schema = dict(required=['frame_id','answer_sha256','evidence_ids'],properties=dict(frame_id={},answer_sha256={}))
+    req = dict(messages=[dict(role='system',content='write a lesson')],response_schema=schema)
+    wire,refs = _cloud_hindsight_request(req,frame,answer,actual)
+    text = json.dumps(wire,ensure_ascii=False)
+    for secret in (*ids,'never-share','private-frame','F13','original-receipt','Pantheon','answer_sha256','frame_id'):
+        assert secret not in text
+    assert refs=={'1':'original-receipt'} and '队友（杰斯）' in text and '对手（诺手）' in text
+    with pytest.raises(ValueError,match='window'):
+        _cloud_hindsight_request(req,frame,answer,dict(actual,observed_through=41))
+
+
+def test_cloud_hindsight_resume_requires_same_window_and_reviewed_answer(tmp_path):
+    from types import SimpleNamespace
+    from shutil import copytree, ignore_patterns
+    from lol_coach.execution_review import finish_execution_review
+    from lol_coach.personal_episode import PersonalPathIndex
+    from test_personal_episode import pair,sample
+    original = tmp_path/'original'
+    folder = original/'01'
+    folder.mkdir(parents=True)
+    bundle, answer = pair()
+    put(folder/'bundle.json',bundle)
+    put(folder/'answer.json',answer)
+    put(folder/'claim-review.json',dict(answer_sha256=digest(answer),accepted=True))
+    step = dict(status='completed',frame_id=answer['frame_id'],source_sha256='a'*64,at_seconds=20,
+                player_entity_id='0x1',input_sha256=file_sha256(folder/'bundle.json'),champion='Test',review_scope='蓝方')
+    put(original/'manifest.json',dict(steps=[step]))
+    index = PersonalPathIndex('a'*64,[sample(20,0,100),sample(21,20,100)])
+    def generate(request):
+        if 'accepted' in request['response_schema']['required']:
+            return dict(accepted=True,issues=[])
+        return dict(tradeoff='实际收益未知。',lesson='先看本人位置。',unknowns=[],
+                    evidence_ids=['1'])
+    clone = tmp_path/'clone'
+    copytree(original,clone)
+    finish_execution_review(original,index,SimpleNamespace(backend='api'),generator_factory=lambda _:generate)
+    args = SimpleNamespace(backend='api',resume_from=original)
+    def forbidden(_):
+        pytest.fail('resuming a fully verified answer contacted the model')
+    finish_execution_review(clone,index,args,generator_factory=lambda _:forbidden)
+    assert read(clone/'01/execution-reuse.json')['model_calls']==0
+    assert read(clone/'01/execution-answer.json')==read(folder/'execution-answer.json')
+    rejected = tmp_path/'rejected'
+    copytree(original,rejected,ignore=ignore_patterns('execution*'))
+    put(folder/'execution-audit-01.json',dict(accepted=False,issues=['被拒绝'],draft_sha256='bad'))
+    with pytest.raises(ValueError,match='independent review'):
+        finish_execution_review(rejected,index,args,generator_factory=lambda _:forbidden)
+
+
+def test_hindsight_movement_uses_game_axes_and_keeps_command_distinct():
+    from lol_coach.execution_review import _cloud_hindsight_request
+    points=[(11,[11058,8620],[11058,8620]),(12,[9710,9224],[8720,9806])]
+    actual=dict(decision_at=10,observed_through=15,player_entity_id='x',
+                actual={str(i):dict(kind='own_position_and_command',at=t,observed_xz=p,command_xz=[p,end])
+                        for i,(t,p,end) in enumerate(points)})
+    req=dict(messages=[{'role':'system','content':'课'}],response_schema=dict(required=[],properties={}))
+    request,_ = _cloud_hindsight_request(req,{'lineup':[]},{'immediate_action':'看下一步。'},actual)
+    shown = json.loads(request['messages'][1]['content'])['observed']
+    assert '重合' in shown['1']['observation']
+    assert shown['2']['observation'].count('西北方')==2 and '西南' not in shown['2']['observation']
+    assert '11058' not in str(shown)
 
 
 @pytest.mark.parametrize('damage', ['actor', 'answer', 'window', 'event', 'unsealed'])

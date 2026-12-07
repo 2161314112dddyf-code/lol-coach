@@ -237,11 +237,11 @@ def _match_ward_sources(raw):
 
 
 def reviewed_ward_sources(raw):
-    """Return raw lifecycles and sampled locations on the two reviewed matches."""
+    """Return raw lifecycles and sampled locations on the reviewed matches."""
     digest = hashlib.sha256(raw).hexdigest()
     if digest == PANTHEON:
         return _controlled_ward_sources(raw)
-    if digest == TEN_PLAYER:
+    if digest in (TEN_PLAYER, RED_JUNGLE_REPLAY):
         return _match_ward_sources(raw)
     raise ValueError('Ward identity and ownership have not been reviewed for this replay')
 

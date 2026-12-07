@@ -1,5 +1,6 @@
 """Bind damage numbers to actual tool calls; prose entailment needs separate review."""
 from copy import deepcopy
+import re
 from .reasoning_frame import digest, number
 
 
@@ -35,6 +36,44 @@ def damage_receipts(bundle, result):
                 cast_sequence=value.get('cast_sequence'),conditions=value.get('conditions',[]),
                 meaning='所选命中与假设下的计算；不证明实际命中、技能可用或击杀。'))
     return receipts
+
+
+_FORECAST = re.compile(
+    r'(?:能打出|可打出|预计(?:能)?(?:造成|打出)|能造成|可造成|会造成)\s*(?:约|大约)?'
+    r'(\d+(?:\.\d+)?)\s*(?:[～~—–至到-]\s*(\d+(?:\.\d+)?))?\s*点?(?:总)?伤害')
+
+
+def damage_claim_errors(bundle, trace, answer):
+    """Check explicit numerical forecasts of spell damage against the same scenario."""
+    from .decision_grounding import _coaching_lines
+    from .teaching_evidence import hero_pattern
+
+    receipts = None
+    errors = []
+    for path, line in _coaching_lines(answer):
+        for clause in re.split('[。；;！？]', line):
+            for claim in _FORECAST.finditer(clause):
+                player = next(h['champion'] for h in bundle['frame']['lineup']
+                              if h['entity_id'] == bundle['frame']['decision']['player_entity_id'])
+                if not re.search(r'(?:本人|你|自己|' + hero_pattern(player) +
+                                 r')\s*(?:的|用|这一套|这套|这一发|这一轮|这次|这发)?\s*(?:[QWER]|连招|技能)', clause, re.I):
+                    continue
+                if receipts is None:
+                    receipts = damage_receipts(bundle, {'trace': trace})
+                targets = [h['champion'] for h in bundle['frame']['lineup']
+                           if h['relation'] == 'enemy' and re.search(hero_pattern(h['champion']), clause, re.I)]
+                slots = list(''.join(re.findall(r'(?<![A-Za-z])[QWER]+(?![A-Za-z])', clause)))
+                matches = [r for r in receipts if targets == [r['target']] and
+                           [hit['slot'] for hit in r['query']['arguments']['hits']] == slots]
+                values = [claim[1], claim[2] or claim[1]]
+                bounds = matches[0]['conditional_damage_interval'] if len(matches) == 1 else None
+                if (bounds and len(bounds) == 2 and all(
+                        abs(float(v) - b) <= 0.5 * 10**-len(v.partition('.')[2]) + 1e-8
+                        for v, b in zip(values, bounds))
+                        and re.search(r'若|如果|假设|该算例|此算例|这组假设', clause)):
+                    continue
+                errors.append(dict(path=path, message='明确报预计伤害时，用本帧 calculate_ability_damage 的目标、命中次序和含已建模符文的区间，注明是假设算例。也可只讲出手条件，让工具表呈现数值。'))
+    return errors
 
 
 def render_damage_receipts(receipts):

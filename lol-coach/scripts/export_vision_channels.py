@@ -18,9 +18,9 @@ from lol_coach.replay_container import container_info, packets
 from lol_coach.replay_fields import DISCOVERY_SHA256
 from lol_coach.replay_vision import decode_payload, load_profile
 from lol_coach import turret_identity
-from lol_coach.map11_tower_anchors import tower_landmarks
+from lol_coach.map11_tower_anchors import classroom_tower_index, tower_landmarks
 from lol_coach.hero_sight import positions_in_view, reviewed_heroes
-from lol_coach.movement_1622 import TEN_PLAYER, reviewed_ward_sources
+from lol_coach.movement_1622 import RED_JUNGLE_REPLAY, TEN_PLAYER, reviewed_ward_sources
 from lol_coach.vision_regions_1622 import ward_region_observations
 
 
@@ -257,12 +257,16 @@ def export(raw, game_dir=None):
         rows, actors, diagnostics = channels_22(raw, digest)
         position_samples = positions_in_view(raw, digest, rows)
         diagnostics['fixed_map_landmarks'] = {hex(e): t for e, t in tower_landmarks(raw, VERSION_22).items()}
-        if digest in (PANTHEON, TEN_PLAYER):
+        if digest in (PANTHEON, TEN_PLAYER, RED_JUNGLE_REPLAY):
             wards = reviewed_ward_sources(raw)
             native = {r['entity_id']:r for r in ward_region_observations(raw, wards)}
             for ward in wards:
                 ward['spatial_record'] = native.get(ward['entity_id'])
-            if game_dir is not None:
+            if digest == RED_JUNGLE_REPLAY and (ROOT / 'data/private/vision_sources_1622/faelights.json').is_file():
+                from lol_coach.faelights_1622 import cached_faelights, faelight_intervals
+                atlas = cached_faelights(ROOT / 'data/private/vision_sources_1622/faelights.json')
+                bonuses = faelight_intervals(raw, wards, atlas)
+            elif game_dir is not None:
                 from lol_coach.faelights_1622 import faelight_intervals, load_faelights
                 bonuses = faelight_intervals(raw, wards, load_faelights(game_dir))
     elif info['version'] == VERSION_20:
@@ -283,13 +287,19 @@ def main():
     parser.add_argument('--replay', required=True, type=Path)
     parser.add_argument('--game-dir', type=Path, help='Matching Game directory for native Faelight region geometry')
     parser.add_argument('--output', type=Path, help='Evidence index path, or optional wire-query result path')
+    parser.add_argument('--classroom-towers', action='store_true', help='Export the reviewed Map11 tower lifetimes')
     parser.add_argument('--entity-id', type=lambda value:int(value, 0), help='Network ID for a raw 16.22 channel query')
     parser.add_argument('--team', type=int, choices=(100, 200))
     parser.add_argument('--at', type=float, help='Inclusive game clock in seconds')
     args = parser.parse_args()
     if args.output and args.output.resolve() == args.replay.resolve():
         parser.error('Output would overwrite the input')
-    if args.entity_id is not None:
+    if args.classroom_towers:
+        if not args.output or any(v is not None for v in (args.team, args.at, args.entity_id)):
+            parser.error('--classroom-towers requires --output and no point query')
+        result = classroom_tower_index(args.replay.read_bytes())
+        print(json.dumps({'towers': len(result['towers'])}))
+    elif args.entity_id is not None:
         if args.team is None or args.at is None:
             parser.error('--entity-id requires --team and --at')
         result = wire_query(args.replay.read_bytes(), args.entity_id, args.team, args.at)

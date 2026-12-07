@@ -18,6 +18,30 @@ MACRO_REVIEW = 'macro-round/v1'
 SUPPORT_LANE_REVIEW = 'support-lane/v1'
 TEAM_COORDINATION_REVIEW = 'team-coordination/v1'
 ROAM_DESTINATIONS = {'hold_bot': '照应下路', 'river_jungle': '接应打野', 'mid_lane': '支援中路', 'top_lane': '支援上路'}
+
+
+def destination_position_samples(frame):
+    task = frame['task']
+    roles = task.get('roam_actors', {})
+    duo = task.get('bottom_lane_actors') or {}
+    self_id = frame['decision']['player_entity_id']
+    partner = duo.get('support') if duo.get('carry') == self_id else duo.get('carry')
+    actors = dict(hold_bot=partner, river_jungle=roles.get('ally_jungle'),
+                  mid_lane=roles.get('ally_mid'), top_lane=roles.get('ally_top'))
+    at = frame['decision']['at_seconds']
+    result = {}
+    for destination, actor in actors.items():
+        if actor is None:
+            continue
+        samples = {}
+        for fid in frame.get('allied_path_fact_ids', []):
+            row = frame['facts'].get(fid, {})
+            seen = row.get('observed_at_seconds')
+            if (row.get('field') == 'allied_path_start_sample' and row.get('entity_id') == actor
+                    and type(seen) in (int,float) and 0 <= seen <= row.get('available_at_seconds',seen) <= at):
+                samples[fid] = round(at-seen,2)
+        result[destination] = samples
+    return result
 MACRO_TRANSITIONS = {'start': '提出本轮计划', 'continue': '延续上一轮',
                      'close': '结束上一轮，重新部署', 'unknown': '回合交接待定'}
 MACRO_INTENTS = {'pressure': '主动施压', 'defend': '防守掩护', 'trade': '交换资源',
@@ -35,6 +59,21 @@ TIME_FIELDS = ('travel_seconds', 'execution_seconds', 'exit_seconds', 'window_se
 def _object(properties):
     return {'type': 'object', 'properties': properties,
             'required': list(properties), 'additionalProperties': False}
+
+
+def observed_ally_actions(facts, actor_id):
+    """Index actual current action observations by action key for this one teammate."""
+    actions = {}
+    for fid,fact in facts.items():
+        value=fact.get('value')
+        if (fact.get('entity_id')!=actor_id or fact.get('field')!='action_observation'
+                or fact.get('temporal_scope')!='observed_action' or not isinstance(value,dict)
+                or value.get('status') not in ('in_progress','completed')):
+            continue
+        key=value.get('action_key')
+        if isinstance(key,str) and key.strip():
+            actions.setdefault(key,[]).append(fid)
+    return actions
 
 
 def quiet_personal_frame(task):
@@ -103,6 +142,10 @@ def output_schema(frame=None):
     # Old standalone answers remain valid. The frozen frame determines whether
     # this optional structural field is semantically required or forbidden.
     root['required'].remove('continuation')
+    if personal:
+        # A principle can justify the comparison as a whole, without claiming
+        # the author assigned it to either particular option or to a live fact.
+        root['properties']['reference_refs'] = deepcopy(refs)
     if personal:
         root['properties']['immediate_action'] = deepcopy(_TEXT)
         root['required'].append('immediate_action')
@@ -327,6 +370,17 @@ def _validate_shape(value, schema, path, errors):
                 _validate_shape(item, properties[key], f'{path}.{key}', errors)
 
 
+def bottom_wave_facts(frame, facts):
+    decision = frame['decision']
+    return {fid for fid, row in facts.items()
+            if row.get('field') == 'lane_current_units_and_groups' and row.get('entity_id') == 'lane:bot'
+            and isinstance(row.get('value'), dict) and row['value'].get('lane') == 'bot'
+            and row['value'].get('observer_team_id', decision.get('observer_team_id')) == decision.get('observer_team_id')
+            and row.get('observed_at_seconds') == decision['at_seconds']
+            and isinstance(row.get('available_at_seconds', decision['at_seconds']), (float, int))
+            and row.get('available_at_seconds', decision['at_seconds']) <= decision['at_seconds']}
+
+
 def _check_lane_plan(answer, frame, facts, actors, player, fail):
     """Check the four players, cited lane evidence and the linked counterfactual."""
     lane = answer['lane_plan']
@@ -354,10 +408,7 @@ def _check_lane_plan(answer, frame, facts, actors, player, fail):
     if re.search(ordinal_go, roam['wave_condition'] + ' ' + roam['return_by'], re.IGNORECASE):
         fail('$.lane_plan.roam.wave_condition', '请用兵线落点或下一批交汇等可复查条件描述窗口，本帧无法给出可离线的绝对波序。')
     fact_ids = set(lane['fact_refs'])
-    bottom_facts = {fid for fid, f in facts.items() if f.get('field') == 'lane_current_units_and_groups'
-                    and f.get('entity_id') == 'lane:bot' and isinstance(f['value'], dict)
-                    and f['value'].get('lane') == 'bot'
-                    and f.get('observed_at_seconds') == frame['decision']['at_seconds']}
+    bottom_facts = bottom_wave_facts(frame, facts)
     if bottom_facts and fact_ids.isdisjoint(bottom_facts):
         fail('$.lane_plan.fact_refs', '此帧已有下路兵线观测，需引用它评估离线条件。')
     if not any(isinstance(facts.get(fid, {}).get('entity_id'), str)
@@ -428,6 +479,9 @@ def validate_decision(answer, frame):
     if errors:
         return result()
     at = decision['at_seconds']
+    for i, rid in enumerate(answer.get('reference_refs', [])):
+        if rid not in references:
+            fail(f'$.reference_refs[{i}]', '整回合引用的经验资料不在输入目录中。')
     actors = {x['entity_id']: x for x in lineup}
     if len(actors) != len(lineup):
         fail('frame.lineup', '输入帧的英雄 ID 重复。')
@@ -595,15 +649,18 @@ def validate_decision(answer, frame):
             cited_transition(choice['fact_refs'], [], path, 'fact_refs')
             if choice['preferred'] == choice['alternative']:
                 fail(path, '请比较两个不同去处，并给出会改选的信号。')
-            roles = ['ally_mid', 'ally_jungle']
-            if 'top_lane' in (choice['preferred'], choice['alternative']):
-                roles.append('ally_top')
-            for role in roles:
-                actor = task['roam_actors'].get(role)
-                samples = {fid for fid in frame.get('allied_path_fact_ids', [])
-                           if facts.get(fid, {}).get('entity_id') == actor and actor is not None}
+            by_destination = destination_position_samples(frame)
+            compared = {choice['preferred'], choice['alternative']}
+            if task.get('destination_evidence') == 'selected-destinations/v1':
+                for key, role in [('mid_lane','中单'), ('river_jungle','打野'), ('top_lane','上单')]:
+                    if re.search(role+r'(?:此刻|现在|暂时|目前|此时)?(?:正|已|还在|在|离|距|能|无法|无需|需要|不能|位于)',choice['why']):
+                        compared.add(key)
+            else:
+                compared = {'mid_lane','river_jungle'} | (compared & {'top_lane'})
+            for destination in sorted(compared):
+                samples = set(by_destination.get(destination,{}))
                 if samples and samples.isdisjoint(choice['fact_refs']):
-                    fail(path + '.fact_refs', '比较去处时须核对相应队友的位置采样与信息年龄。')
+                    fail(path + '.fact_refs', '比较去处时须核对相应队友的位置采样与信息年龄。此项为'+ROAM_DESTINATIONS[destination]+'。')
     if 'macro_round' in answer:
         macro = answer['macro_round']
         cited_transition(macro['fact_refs'], macro['change_refs'], '$.macro_round', 'fact_refs')
@@ -697,13 +754,8 @@ def validate_decision(answer, frame):
                 action_key = need.get('action_key')
                 if not isinstance(action_key, str) or not action_key.strip():
                     fail(npath + '.action_key', '已观测行动必须提供与事实匹配的 action_key。')
-                relevant = [f for f in cited if f.get('entity_id') == need['actor_id']
-                            and f.get('field') == 'action_observation'
-                            and f.get('temporal_scope') == 'observed_action'
-                            and isinstance(f.get('value'), dict)
-                            and isinstance(action_key, str) and bool(action_key.strip())
-                            and f['value'].get('action_key') == action_key
-                            and f['value'].get('status') in ('in_progress', 'completed')]
+                actions = observed_ally_actions(facts,need['actor_id'])
+                relevant = isinstance(action_key,str) and set(actions.get(action_key,())).intersection(need['fact_refs'])
                 if not relevant:
                     fail(npath + '.fact_refs',
                          '已观测行动必须引用同一队友、同一 action_key 的当前行动观测；生命、位置候选或阵容不能替代。')
@@ -791,6 +843,9 @@ def validate_decision(answer, frame):
                 or any(option['time_budget'][key] is None for key in TIME_FIELDS)
                 or any(n['status'] != 'observed' for n in option['ally_requirements'])):
             fail('$.recommendation.confidence', '存在未知时间或条件依赖，只能给条件推荐。')
+    if not errors:
+        from .decision_grounding import grounding_errors
+        errors.extend(grounding_errors(answer, frame))
     return result()
 
 
@@ -968,10 +1023,11 @@ def render_decision(answer, validation, *, review_scope_label=None):
         return '\n'.join(lines) + '\n'
     from .brief_update import SCHEMA as BRIEF_SCHEMA
     if answer.get('schema') == BRIEF_SCHEMA:
-        return '\n\n'.join([review_scope_label or '个人短更新', answer['change'],
-                             answer['immediate_action'], answer['switch_if']]) + '\n'
+        return '\n\n'.join(x for x in (review_scope_label or '个人短更新', answer['change'],
+                             answer['immediate_action'], answer.get('why'), answer['switch_if']) if x) + '\n'
     if 'player_perspective' in validation:
-        return _render_player_card(answer, validation['player_perspective'], review_scope_label)
+        from .resource_forecast import player_forecast_text
+        return player_forecast_text(_render_player_card(answer, validation['player_perspective'], review_scope_label))
     rec = answer['recommendation']
     options = {o['id']: o for o in answer['options']}
     best = options.get(rec['preferred_option_id'])

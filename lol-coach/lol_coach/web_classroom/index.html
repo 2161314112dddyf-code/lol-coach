@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>峡谷复盘室 · 复盘课堂</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/classroom.css" />
+    <script src="/classroom.js" defer></script>
+  </head>
+  <body>
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <defs>
+        <symbol id="i-map" viewBox="0 0 24 24">
+          <path d="m3 5 6-2 6 3 6-2v15l-6 2-6-3-6 2zM9 3v15m6-12v15" />
+        </symbol>
+        <symbol id="i-layers" viewBox="0 0 24 24">
+          <path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5" />
+        </symbol>
+        <symbol id="i-focus" viewBox="0 0 24 24">
+          <path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5" />
+          <circle cx="12" cy="12" r="3" />
+        </symbol>
+        <symbol id="i-steps" viewBox="0 0 24 24">
+          <circle cx="5" cy="5" r="2" />
+          <circle cx="5" cy="18" r="2" />
+          <path d="M5 7v9m6-11h10m-10 6h7m-7 7h10" />
+        </symbol>
+        <symbol id="i-book" viewBox="0 0 24 24">
+          <path d="M3 4h5q3 0 4 2 1-2 4-2h5v14h-5q-3 0-4 2-1-2-4-2H3zM12 6v14" />
+        </symbol>
+        <symbol id="i-chat" viewBox="0 0 24 24">
+          <path
+            d="M21 12a8 8 0 0 1-8 8H8l-5 2 1-5a8 8 0 0 1-1-5v-1a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8zM8 11h1m3 0h1m3 0h1"
+          />
+        </symbol>
+        <symbol id="i-sound" viewBox="0 0 24 24">
+          <path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14" />
+        </symbol>
+        <symbol id="i-clock" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 6v6l4 2" />
+        </symbol>
+        <symbol id="i-side" viewBox="0 0 24 24">
+          <path d="m12 3 8 3v5c0 5-4 8-8 10-4-2-8-5-8-10V6z" />
+        </symbol>
+        <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 5v14m12-14-10 7 10 7z" /></symbol>
+        <symbol id="i-next" viewBox="0 0 24 24"><path d="M18 5v14M6 5l10 7-10 7z" /></symbol>
+        <symbol id="i-play" viewBox="0 0 24 24">
+          <path d="m7 4 13 8-13 8z" fill="currentColor" stroke="none" />
+        </symbol>
+        <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7 5v14m10-14v14" stroke-width="4" /></symbol>
+        <symbol id="i-send" viewBox="0 0 24 24"><path d="m3 10 18-7-6 18-4-8zM11 13l10-10" /></symbol>
+        <symbol id="i-keys" viewBox="0 0 24 24">
+          <rect x="2" y="5" width="20" height="14" rx="3" />
+          <path d="M6 10h.1m4 0h.1m4 0h.1m4 0h.1M7 14h10" />
+        </symbol>
+        <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6" /></symbol>
+        <symbol id="i-branch" viewBox="0 0 24 24">
+          <circle cx="6" cy="18" r="2" />
+          <circle cx="6" cy="5" r="2" />
+          <circle cx="18" cy="6" r="2" />
+          <path d="M6 7v9m0-3h5q7 0 7-5" />
+        </symbol>
+        <symbol id="i-eye" viewBox="0 0 24 24">
+          <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" />
+          <circle cx="12" cy="12" r="2.5" />
+        </symbol>
+      </defs>
+    </svg>
+    <header class="top">
+      <div class="top-inner">
+        <a class="brand" href="/" aria-label="峡谷复盘室首页"
+          ><span class="brand-logo" aria-hidden="true"><i></i><b></b></span>峡谷复盘室</a
+        >
+        <nav aria-label="主导航">
+          <button id="class-tab" class="nav-current">复盘课堂</button
+          ><button id="overview">对局概览</button><button id="listen-course" hidden>听整局</button>
+        </nav>
+        <div class="top-end">
+          <button id="keys" class="key-btn" title="键盘快捷键" aria-label="键盘快捷键">
+            <svg><use href="#i-keys" /></svg></button
+          ><span class="local"><i></i>本地会话</span>
+        </div>
+      </div>
+    </header>
+    <main class="workspace">
+      <div id="notice" class="notice" role="status" hidden></div>
+      <header class="match">
+        <div id="match-art" class="match-art" hidden aria-hidden="true"><img id="splash" alt="" /></div>
+        <div class="portrait-wrap">
+          <img id="hero-img" alt="" hidden /><span id="hero-fallback">◇</span>
+        </div>
+        <div class="match-text">
+          <div class="hero-line"><span id="perspective"></span><span id="role"></span></div>
+          <h1 id="match-title">个人对局复盘</h1>
+          <div class="match-meta">
+            <span id="duration"></span><i></i
+            ><span id="stop-count"></span>
+          </div>
+        </div>
+        <button id="speak" class="outline">
+          <svg><use href="#i-sound" /></svg><span>朗读讲解</span>
+        </button>
+      </header>
+      <nav class="jump" aria-label="本回合导航">
+        <a href="#lesson"><svg aria-hidden="true"><use href="#i-book"/></svg>讲解</a>
+        <a href="#map-section"><svg aria-hidden="true"><use href="#i-map"/></svg>地图</a>
+        <a href="#discussion"><svg aria-hidden="true"><use href="#i-chat"/></svg>提问</a>
+      </nav>
+      <div class="layout">
+        <aside class="panel timeline">
+          <div class="panel-head">
+            <h2>
+              <svg><use href="#i-steps" /></svg>回合
+            </h2>
+            <span class="small-count" id="rail-count"></span>
+          </div>
+          <div id="stops" class="stops" aria-label="选择暂停点"></div>
+        </aside>
+        <div class="center-col">
+          <section class="panel map-panel" id="map-section" tabindex="-1">
+            <div class="panel-head">
+              <h2>
+                <svg><use href="#i-map" /></svg>峡谷局势
+              </h2>
+              <div class="map-tools">
+                <button
+                  id="focus"
+                  class="mini"
+                  title="聚焦本人"
+                  aria-label="聚焦本人"
+                  aria-pressed="false"
+                >
+                  <svg><use href="#i-focus" /></svg>
+                </button>
+                <div class="layers-wrap">
+                  <button id="layers-btn" class="mini layers-btn" aria-expanded="false">
+                    <svg><use href="#i-layers" /></svg>图层
+                  </button>
+                  <div id="layers" class="popover" hidden></div>
+                </div>
+              </div>
+            </div>
+            <div class="map-stage" id="map-stage">
+              <div class="map-mat">
+                <div class="map-world" id="map-world">
+                  <img id="rift" alt="召唤师峡谷官方小地图" />
+                  <canvas id="vision-mask" aria-hidden="true"></canvas>
+                  <div id="markers"></div>
+                </div>
+              </div>
+              <div class="map-stamp">
+                <i></i><span id="map-clock">--:--</span><small id="map-mode">回合快照</small>
+              </div>
+              <div class="map-info" id="map-info" hidden></div>
+              <p class="map-error" id="map-error" hidden></p>
+            </div>
+            <div class="legend" aria-label="地图图例">
+              <span><i class="dot self"></i>本人</span><span><i class="dot ally"></i>队友</span
+              ><span><i class="dot enemy"></i>可见对手</span><span><i class="dot minion"></i>己方兵</span
+              ><span><i class="dot camp"></i>已知野怪</span><span><i class="dot ward"></i>己方眼位</span
+              ><span class="legend-side"
+                ><svg><use href="#i-eye" /></svg><b id="side-map">本方视野</b></span
+              >
+            </div>
+            <div class="transport">
+              <div class="scrubber">
+                <div class="track">
+                  <i id="progress"></i>
+                  <div id="ticks"></div>
+                </div>
+                <input id="scrub" type="range" aria-label="选择回合暂停点" min="0" max="1" value="0" />
+              </div>
+              <div class="transport-row">
+                <span class="readout"
+                  ><b id="play-clock">--:--</b><span> / </span><span id="end-clock">--:--</span></span
+                >
+                <div class="transport-buttons">
+                  <button id="prev" title="上个暂停点" aria-label="上个暂停点">
+                    <svg><use href="#i-prev" /></svg></button
+                  ><button id="play" title="自动浏览暂停点" aria-label="自动浏览暂停点">
+                    <svg><use href="#i-play" /></svg></button
+                  ><button id="next" title="下个暂停点" aria-label="下个暂停点">
+                    <svg><use href="#i-next" /></svg>
+                  </button>
+                </div>
+                <span class="map-return"
+                  ><button id="return-clock" hidden>回到讲解时刻</button
+                  ><small id="play-mode">逐回合浏览</small></span
+                >
+              </div>
+            </div>
+            <details class="map-details">
+              <summary>兵线、营地与视野记录</summary>
+              <div class="map-readout">
+                <span id="lane-counts"></span><span id="camp-counts"></span><span id="fog-key"></span>
+              </div>
+            </details>
+          </section>
+          <section class="panel decision">
+            <div class="panel-head">
+              <h2>
+                <svg><use href="#i-branch" /></svg>本回合选择
+              </h2>
+              <span class="muted" id="choice-time"></span>
+            </div>
+            <div id="choices" class="choices"></div>
+          </section>
+        </div>
+        <aside class="right-col">
+          <section class="panel teaching" id="lesson" tabindex="-1">
+            <div class="panel-head">
+              <h2>
+                <svg><use href="#i-book" /></svg>教练讲解
+              </h2>
+              <time id="lesson-clock" class="lesson-clock"></time>
+            </div>
+            <p id="lesson-heading" class="lesson-heading"></p>
+            <div class="tabs" aria-label="讲解阶段">
+              <button id="before" aria-pressed="true">当时判断</button
+              ><button id="after" aria-pressed="false">事后回看</button>
+            </div>
+            <div id="teaching" class="teach-body"></div>
+          </section>
+          <section class="panel discussion" id="discussion" tabindex="-1">
+            <div class="panel-head">
+              <h2>
+                <svg><use href="#i-chat" /></svg>课堂对话
+              </h2>
+              <span id="turn-clock" class="muted"></span>
+            </div>
+            <div id="chat-log" class="chat-log" role="log" aria-live="polite"></div>
+            <div id="suggestions" class="suggestions"></div>
+            <small id="dialogue-provider" class="muted" hidden>DeepSeek 纠错只收那句原话和必要事实。聊天记录保存在本机。</small>
+            <form id="chat-form">
+              <label class="sr" for="question">本回合提问</label
+              ><textarea
+                id="question"
+                rows="2"
+                maxlength="4000"
+                placeholder="说说你的想法，或追问这一手…"
+              ></textarea>
+              <div class="send-row">
+                <span id="send-state"></span
+                ><button id="send" type="submit" title="发送提问" aria-label="发送提问">
+                  <svg><use href="#i-send" /></svg>
+                </button>
+              </div>
+            </form>
+          </section>
+        </aside>
+      </div>
+    </main>
+    <dialog id="dialog">
+      <header>
+        <h2 id="dialog-title"></h2>
+        <button id="close" class="mini" aria-label="关闭">
+          <svg><use href="#i-x" /></svg>
+        </button>
+      </header>
+      <div id="dialog-content"></div>
+    </dialog>
+  </body>
+</html>

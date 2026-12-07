@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 
 from .region_vision import allied_ward_positions, frame_queries
+from .spatial_coaching import CONTROL_COACHING, SPATIAL_COACHING
 
 FRAME_SCHEMA = 'decision-frame/v1'
 PUBLIC_FIELDS = {'health', 'max_health', 'resource', 'max_resource', 'level'}
@@ -379,6 +380,51 @@ recommendation.confidence标supported还要求首选与备选都为supported且�
 程序只能检查结构、引用和值，战术优劣仍需评审；不要声称自己通过了战术验收。'''
 
 
+def personal_evidence_limits(frame):
+    """Project sampling boundaries with original citations; keep opening rules separate."""
+    if not frame.get('task', {}).get('personal_action_review'):
+        return {}
+    at = frame['decision']['at_seconds']
+    player = frame['decision']['player_entity_id']
+    team = frame['decision']['observer_team_id']
+    limits = {}
+    lanes = []
+    camp_observed = False
+    if at == 0:
+        limits['opening_origin'] = dict(basis='opening_convention', source='decision.at_seconds',
+            use='按常规开局从己方泉水出发规划准备动作；本人坐标和已走路线以本局观测为准。')
+    for fid, fact in frame['facts'].items():
+        observed = fact.get('observed_at_seconds')
+        value = fact['value']
+        if not isinstance(value, dict):
+            continue
+        available = fact.get('available_at_seconds', value.get('available_at_seconds', observed))
+        if (not number(observed) or not number(available) or not 0 <= observed <= available <= at
+                or value.get('observer_team_id', team) != team):
+            continue
+        field = fact['field']
+        if (at == observed == 0 and field == 'personal_client_state'
+                and fact['entity_id'] == player and value.get('inventory') == []):
+            limits['opening_inventory'] = dict(fact_id=fid, source='personal_client_state.inventory',
+                observed_at_seconds=observed, sampled_item_count=0,
+                check='若考虑买出门装，先看商店是否可用以及金币够不够。装备栏不能证明金币、购买行为或技能就绪。')
+        if (field == 'lane_current_units_and_groups' and value.get('count_scope') == 'own_team_observed_live_only'
+                and isinstance(value.get('counts'), list)):
+            lanes.append(dict(fact_id=fid, lane=value.get('lane'), observed_at_seconds=observed,
+                              counts_empty=value.get('counts') == []))
+        if field == 'personal_jungle_camp_observation' and fact['entity_id'] == player:
+            camp_observed = True
+    if lanes:
+        limits['waves'] = dict(source='lane_current_units_and_groups.counts', scope='own_team_observed_live_only',
+            lanes=lanes, empty_means='该路未观测到己方存活小兵。出兵时间、敌方兵数、是否交手和是否需支援仍要另看。')
+    if (frame.get('task', {}).get('round_comparison', {}).get('lane') == 'jungle'
+            and frame.get('unknowns', {}).get('camps') == 'not_joined_by_this_adapter'
+            and not camp_observed):
+        limits['camps'] = dict(source='unknowns.camps', status='not_joined_by_this_adapter',
+            check='计划路线可以先选。要开打，先在画面看见活野怪且能攻击；用技能还要确认已学、可用。')
+    return limits
+
+
 def model_messages(bundle, schema):
     """The only initial model-facing content. Never serialize the whole bundle."""
     system = SYSTEM_PROMPT
@@ -451,8 +497,14 @@ lane_plan.fact_refs 引下路英雄和可用的本帧下路兵线事实并列入
                    '潘森候选若有 R 的静态范围比较，区分步行、可选落点与实际就绪；不要从两次移动采样倒推开大。'
                    '己方登记的兵是敌方可补的目标，己方射手要补的是敌方兵。未登记敌兵时不能指定己方射手要补的兵种。'
                    '对手已交关键技能须有施法证据。')
-    return [dict(role='system', content=system),
-            dict(role='user', content=canonical({'decision_frame': bundle['frame'], 'output_schema': schema}))]
+    payload = {'decision_frame': bundle['frame'], 'output_schema': schema}
+    limits = personal_evidence_limits(bundle['frame'])
+    if limits:
+        payload['evidence_limits'] = limits
+        system += ('\nevidence_limits 解释本帧的采样边界，只有指回 facts 的编号才能作观测引用。开局惯例用于拟定计划。'
+                   '先讲本人现在能做的一手，依赖未确认状态的动作放在条件后面；改选信号写成当场能看到的变化。')
+    return [dict(role='system', content=system + '\n' + SPATIAL_COACHING + CONTROL_COACHING),
+            dict(role='user', content=canonical(payload))]
 
 
 TOOLS = [{'type': 'function', 'function': {'name': 'get_reference',

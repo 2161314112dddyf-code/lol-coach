@@ -92,6 +92,12 @@ def _observed(directory, step, seal, until):
     if not reply_path.exists():
         return None
     reply = _read(reply_path)
+    receipt_path = directory/'execution-receipt.json'
+    if receipt_path.exists():
+        receipt = _read(receipt_path)
+        if (receipt['schema']!='sealed-execution-review/v1' or receipt['evidence_sha256']!=digest(actual)
+                or receipt['answer_sha256']!=digest(reply) or receipt['answer']!=reply):
+            raise ValueError(f'{directory.name}: retrospective answer differs from its receipt')
     refs = reply['evidence_ids']
     if (reply['frame_id'] != step['frame_id'] or reply['answer_sha256'] != seal
             or not isinstance(refs, list) or bool(refs) != bool(actual['actual'])):
@@ -108,6 +114,15 @@ def _observed(directory, step, seal, until):
 def write_player_review(session, output=None):
     session = Path(session)
     output = Path(output) if output is not None else session/'player-review.md'
+    if (session/'classroom-edits.json').is_file():
+        from .classroom_exports import LESSONS, PLAYER, export_classroom_edition, render_classroom_exports
+        if output.resolve() == (session / PLAYER).resolve():
+            export_classroom_edition(session)
+        else:
+            published = render_classroom_exports(session)
+            output.write_bytes(published[PLAYER].encode('utf-8'))
+            output.with_suffix('.lessons.json').write_bytes(published[LESSONS].encode('utf-8'))
+        return output
     manifest = _read(session/'manifest.json')
     steps = manifest['steps']
     if not steps or any(step['status'] != 'completed' for step in steps):
@@ -153,7 +168,8 @@ def write_player_review(session, output=None):
         detailed = not (brief_update or linked) and _detailed(step, answer, previous_choice)
         invite = detailed and (first_focus or bool(answer.get('follow_through', {}).get('steps')))
         if question['brief']:
-            before = [' '.join((answer['change'], answer['immediate_action'], answer['switch_if']))]
+            before = [' '.join(x for x in (answer['change'], answer['immediate_action'], answer.get('why'),
+                                            answer['switch_if']) if x)]
         else:
             before = _before(answer, detailed, brief_update=brief_update, invite_choice=invite,
                              first_invitation=first_focus)
@@ -237,6 +253,9 @@ def write_player_review(session, output=None):
         stamp, lesson = practice
         lines.extend(['## 下把试一次', '',
                       f'还记得 {stamp} 那一手吗？下次再遇到那种局面，给自己一句提醒。', '', lesson, ''])
+    # Render the sealed prose for a player, using the same names as the lesson audio.
+    from .classroom_voice import spoken_coaching
+    lines = [spoken_coaching(line) for line in lines]
     case_path = Path(os.path.relpath(session, output.parent)).as_posix()
     lines.extend([f'本稿重排本次会话已封存的 {len(steps)} 个暂停点。秒数向下取整。精确时刻、逐点答卷和后续记录见[会话清单](<{case_path}/manifest.json>)。', ''])
     output.write_text('\n'.join(lines), encoding='utf-8')

@@ -26,6 +26,8 @@ def bind_brief(bundle, selection=None):
         raise ValueError('brief_requires_personal_checkpoint')
     out = deepcopy(bundle)
     out['frame']['task']['brief_review'] = SCHEMA
+    if frame['task'].get('teaching_evidence_version'):
+        out['frame']['task']['brief_reason_version'] = 1
     at = frame['decision']['at_seconds']
     refs = set()
     for trigger in (selection or {}).get('triggers', []):
@@ -55,6 +57,7 @@ def bind_brief(bundle, selection=None):
 
 def brief_context(frame):
     """Keep last seen enemies distinct from current contacts; never project a path endpoint as arrival."""
+    from .spatial_coaching import spatial_context
     decision = frame['decision']
     player = decision['player_entity_id']
     at = decision['at_seconds']
@@ -120,8 +123,12 @@ def brief_context(frame):
         raise ValueError('brief_trigger_outside_frozen_evidence')
     contacts = [facts[fid]['champion'] for fid in trigger_ids if facts[fid]['field'] == 'observer_visibility']
     observation = ('本队在你附近新采到 ' + '、'.join(contacts) + ' 的可见位置。') if contacts else None
-    return dict(frame_id=frame['frame_id'], champion=names.get(player, player), at_seconds=at,
+    from .decision_grounding import decision_grounding
+    grounding = {'decision_grounding': decision_grounding(frame)} if frame['task'].get('personal_grounding') else {}
+    return dict(**grounding, frame_id=frame['frame_id'], champion=names.get(player, player), at_seconds=at,
                 observer_team_id=decision['observer_team_id'], previous_plan=prior, facts=facts,
+                spatial_context=spatial_context(dict(decision=decision, lineup=frame['lineup'],
+                                                     facts={fid:frame['facts'][fid] for fid in facts})),
                 trigger_fact_ids=trigger_ids, verified_contact_observation=observation,
                 limits='trigger_fact_ids 为实际触发本次暂停的观测，其他可见单位可能早已可见。间距比较一秒内采样起点；移动终点是指令。技能就绪、命中和接应需另证。')
 
@@ -134,6 +141,8 @@ def brief_schema(frame):
                   disposition={'enum': ['retain', 'revise'] if context['previous_plan'] else ['unanchored']},
                   immediate_action=text, switch_if=text, fact_refs=dict(type='array', minItems=1, maxItems=5,
                       items={'enum': list(context['facts'])}))
+    if frame['task'].get('brief_reason_version') == 1:
+        fields['why'] = text
     return dict(type='object', required=list(fields), properties=fields, additionalProperties=False)
 
 
@@ -149,23 +158,29 @@ def validate_brief(answer, frame):
         triggers = context['trigger_fact_ids']
         if len(set(refs)) != len(refs) or not set(triggers).issubset(refs):
             errors.append(dict(path='$.fact_refs', message='逐项引用不同的冻结证据，并指出触发本次重看的观测。'))
-        for key in ('change', 'immediate_action', 'switch_if'):
+        prose_fields = ['change', 'immediate_action', 'switch_if']
+        if 'why' in answer:
+            prose_fields.append('why')
+        for key in prose_fields:
             text = answer[key].strip()
             if len(text) < 2 or len(text) > 200 or not any(c.isalnum() for c in text) or re.fullmatch(r'[A-Za-z\d_:-]+', text):
                 errors.append(dict(path='$.'+key, message='用简短具体的中文告诉玩家，不可只填 ID 或占位符。'))
             if re.search(r'(?<![A-Za-z0-9])(?:E\d+|f_[0-9a-f]+|fact_refs|immediate_action|switch_if)(?![A-Za-z0-9])', text):
                 errors.append(dict(path='$.'+key, message='给玩家听的句子要说场上的人和能做的事，证据编号只放引用栏。'))
-        prose = [re.sub(r'[\W_]+', '', answer[key]) for key in ('change', 'immediate_action', 'switch_if')]
+        prose = [re.sub(r'[\W_]+', '', answer[key]) for key in prose_fields]
         if any(re.sub(r'[\W_]+', '', instruction) in sentence
                for instruction in BRIEF_REPLY_INSTRUCTIONS for sentence in prose):
             errors.append(dict(path='$', message='回答里出现了提示词原句，请直接告诉玩家眼前该怎么做。'))
-        if len(set(prose)) < 3:
-            errors.append(dict(path='$', message='眼前已见的变化、本人下一手与将来的改选条件各回答不同的问题。'))
+        if len(set(prose)) < len(prose_fields):
+            errors.append(dict(path='$', message='眼前发生的变化、为什么这样走、本人下一手及改选条件各回答不同的问题。'))
         prior = context['previous_plan'] or {}
         conditions = prior.get('switch_if') or []
         if isinstance(conditions, str):
             conditions = [conditions]
         if answer['change'] in [prior.get('objective'), prior.get('first_step'), *conditions]:
             errors.append(dict(path='$.change', message='上次建议或旧改选条件不能充当这一刻新见的观测。'))
+    if not errors:
+        from .decision_grounding import grounding_errors
+        errors.extend(grounding_errors(answer, frame))
     return dict(status='FAIL' if errors else 'PASS', errors=errors, answer_sha256=digest(answer),
                 tactical_quality='not_evaluated')

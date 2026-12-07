@@ -127,6 +127,7 @@ def attach_handbook(bundle, *, max_chars=300000):
 def cited_knowledge(answer, frame):
     """New handbook citations must have successful reads in the current run."""
     candidates = [rid for row in answer.get('options', []) for rid in row.get('reference_refs', [])]
+    candidates += answer.get('reference_refs', [])
     candidates += [rid for row in answer.get('follow_through', {}).get('steps', [])
                    for rid in row.get('knowledge_refs', [])]
     return {rid for rid in candidates if frame['references'].get(rid, {}).get('kind') == KIND}

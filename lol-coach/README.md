@@ -1,5 +1,97 @@
 # 项目运行手册
 
+[Agent 自主复核实测](reports/Agent自主复核验收_20261207.md) · [蓝方 23 停示范课与人工编辑记录](reports/蓝方23停点整局盲测_20261207.md) · [两局原课堂与验收记录](reports/最终交付验收_20261207.md) · [界面三轮实测](reports/课堂界面三轮验收_20261202.md)
+
+### 打开网页课堂
+
+这台电脑上可双击[红方打野课堂](打开复盘课堂.cmd)或[蓝方辅助课堂](打开蓝方辅助课堂.cmd)。启动器优先打开本机同阵营、同位置最新通过整局审核并已配好音的课堂。已有示范课分别有 36 和 23 个停点，都有地图、追问和本机合成的整局音轨。关闭启动窗口即可结束服务。这两间课堂使用本机保存的对局和讲义。在新电脑上，请用自己的回放与开局日志运行下面的 `scripts.review_match --serve`，生成对应课堂。
+
+蓝方启动器会选择已完成独审和配音的辅助潘森课堂。已有的 23 停示范课中，22 停曾由 Codex 编辑。相邻停点承接上一停封存的决定。24:04 可以看卡特靠近卡牌时，潘森为什么先捏住 W。双击启动器会自动选择空闲端口。本机答疑可直接解释这一步的理由、改选条件及当时查得到的事实。[直接进 24:04](http://127.0.0.1:8797/?step=21)
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.run_classroom data/private/reasoning_sessions/blue-blind-delivery-1207-combined-class --narration data/private/blue-blind-delivery-1207-combined-audio --local-answers --port 0 --open-browser
+```
+
+红方打野潘森的回放约 23 分 09 秒。讲解包含当时能看见的局面、回放记录的动作和下次打法。点“听整局”可以连续收听，也可以直接到 04:31 看下路这一手。[红方课堂](http://127.0.0.1:8786/?step=5)
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.run_classroom data/private/reasoning_sessions/course-red-edition-1207-r2 --port 8786 --narration data/private/course-red-audio-1207-r2 --model-api
+```
+
+从左侧选择讲解时刻。课堂会在本机英雄联盟回放目录查找同局原始文件，也可加 `--replay "回放文件路径.rofl"` 指定。校验回放后，可拖动时间轴查看整局任意一秒，或点播放查看地图变化。讲解和追问始终属于左侧选中的暂停点，点“回到讲解时刻”可将地图对齐。仅有封存快照时，时间轴切换课程已有的暂停点。
+
+地图下方列出上、中、下三路已知存活的己方兵数。地图上的数字表示聚在一起的只数，虚线表示其中含按移动路径估算的位置。已知清空或缺少存活证据的营地默认隐藏，可在“图层”中打开参考位置，点营地查最后一次记录。本方视野的亮区按可用视野来源和地形估算，暗区表示缺少覆盖证据。敌方英雄按本方实际可见记录显示。
+
+点一种走法可以带着它提问，按发送保存玩家原话。网页和本项目 Codex 共用同一份问答记录。主模型接手待答问题后，浏览器会自动显示答复，也可点“复制给 Codex”把问题带回本项目聊天。“事后回看”展示后来发生的事，“朗读讲解”读当前标签。按左右方向键可前后切换讲解，按 `/` 可提问。
+
+### 从自己的回放生成课程
+
+使用安装了 `review-mcp` 及回放依赖的 Python。在 PowerShell 中将 `$replay` 和 `$log` 分别设为同一场受支持构建的 ROFL 与开局 r3dlog 的完整路径。第一条只在本机还原当时己方可知的信息，结束时会打印冻结序列的路径。
+
+```powershell
+$py = 'data/private/agent_study_current/mcp-env/Scripts/python.exe'
+& $py -X utf8 -m scripts.review_match --replay $replay --game-log $log --prepare-only
+```
+
+将打印的 `sequence.json` 路径赋给 `$sequence`。正式入口用 DeepSeek 写课，在本机调用 Ollama 的 `qwen3:4b-instruct` 独立核对。首次安装审稿权重可运行 `ollama pull qwen3:4b-instruct`。整张讲义和工具回执留在本机。每次修订后，程序从头核对同一张讲义。只有审核通过才把本停建议带到下一停。新课全部讲完后，程序还会自动逐停回放审核记录，核对首稿确由同一组输入生成、前后停点承接正确、该讲的事后窗口全部讲过。整局验收结果保存在新会话的 `release-audit.json`。
+
+```powershell
+& $py -X utf8 -m scripts.review_match --replay $replay --game-log $log --sequence $sequence --serve
+```
+
+正式生成被打断时，同一条命令加 `--resume-from $oldSession`。`$oldSession` 是上次打印的会话目录。程序在新目录里复用从开局连续通过且摘要匹配的答卷，从第一个缺题恢复。代码、模型参数或冻结输入变化时需重新作答。恢复不会把旧课的事后内容送回事前决策。
+
+如需重现以前由人工审稿的实验，可显式指定 `--local-judge --local-editor` 使用文件桥。正式课程的自动复核策略、权重摘要与逐停回执会写入新会话。不同策略的课程分别计数。若运行中修改了代码，可以用 `--revalidate-from $oldSession --source-header-sha256 $headerHash` 逐卡重验原始来源、前答和工具计算。`$headerHash` 是原运行开始时固定的 `session-header.json` 的 SHA-256。
+
+核查新会话时，传入整局原始选点序列。`autonomous-course` 要求每停都有新的主讲首稿、自动核对、连续承接，以及所有有效事后窗口的自动签收。只核对事前决策用 `autonomous-decisions`。人工编辑的历史课可用 `reviewed-course` 复查。
+
+```powershell
+& $py -m scripts.audit_fresh_course $session $sequence --require autonomous-course
+```
+
+将已完成会话的目录赋给 `$session`，可独立复查正式通过的题数，或用本机 IndexTTS 生成整套课堂的语音。语音环境需要安装回放核验依赖 `zstandard==0.25.0` 和 `xxhash==3.6.0`。下例将音频、字幕与游戏时刻写入一个新目录。
+
+```powershell
+& $py -X utf8 -m scripts.audit_course_run $session
+$audio = 'data/private/course-audio-' + (New-Guid)
+& 'data/private/local_voice/env/Scripts/python.exe' -X utf8 -m scripts.render_classroom_audio $session $audio --engine neural --with-review
+& $py -X utf8 -m scripts.run_classroom $session --narration $audio --model-api --open-browser --port 0
+```
+
+若已封存整局决策而尚缺事后讲义，可单独运行下列命令。每题最多查看暂停后的 30 秒，遇到下一停点会提前截断。DeepSeek 只收到当时的建议和去标识的短窗动作，生成的讲解还会由另一次请求逐条核对。相同命令可续跑。将 `api` 改成 `local` 可完全离线按实际记录生成对照。两种方式均将逐点结果写入 `execution-review.md`，并把学生整局讲义写入 `player-review.md`。
+
+```powershell
+& $py -X utf8 -m scripts.finish_personal_review --backend api --session $session --sequence $sequence --replay $replay
+```
+
+### 看课时插话
+
+红方课堂已接 DeepSeek。首次使用，在项目的 PowerShell 中运行下列命令，在遮蔽的输入框粘贴自己的 DeepSeek API Key。配置写入 Windows 当前用户的 `DEEPSEEK_API_KEY`，当前课堂可以直接发送或重试问题。[获取 DeepSeek 密钥](https://platform.deepseek.com/api_keys)
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\configure_deepseek.ps1
+```
+
+首次配置后，可以运行 `.\.venv\Scripts\python.exe -m scripts.check_deepseek`。它用一道虚构题验证真实鉴权、模型回答和引用编号，并显示服务端返回的用量。随后就可以到课堂问自己的对局。
+
+在蓝方 02:47 可以问“我现在能用 W 跳到大嘴吗？”程序会从这一停取两项依据，潘森和大嘴的采样间距约 909 码，该版本 W 标注射程 600 码。具体游戏问题按主题发送所需事实。若要纠正原讲义，请用引号选出那句原话；程序在本机核对原句和错误，纠错接口仅发送这一句和直接相关的事实。先前对话、昵称和整张讲义留在本机。课堂也可以直接解释已封存的首选、备选和改选条件。[打开这一停](http://127.0.0.1:8787/?step=3)
+
+整局生成使用下文 `scripts.run_review_agent` 的相同输入与输出参数，将后端选为 `--backend api`。模型按回合请求本机 MCP 工具。全部事前答卷封存后再处理事后经过。项目默认使用 `deepseek-flash`，PowerShell 可通过 `$env:DEEPSEEK_MODEL = 'deepseek-v4-pro'` 选择 Pro，整局命令也支持 `--model`。两种模型的调用按本人 DeepSeek 账户计费。[官方模型说明](https://api-docs.deepseek.com/quick_start/pricing/)
+
+在 Codex 里可以直接说「看辅助潘森这把，停在 02:47。我想往前压大嘴，为什么要先看女警？」老师会接着你的想法讲。接下来可以继续问「那大嘴一直不给机会呢？」也可以说「继续看下一段」。同一停点的对话会保留，切到另一个停点时重新读取那一刻本人能知道的信息。你可以先作答，也可以直接发问。
+
+Codex 或其他主分析大模型负责回答。宿主用 `python -m scripts.lesson_dialogue_mcp 会话目录` 启动赛后对话 MCP，可加 `--step 3` 固定一题。开发侧也可以在项目目录用以下命令走同一入口。问答记录存于本机 `data/private/lesson_dialogues/`。
+
+```powershell
+$lesson = 'data/private/reasoning_sessions/fullgame-quota-blue'
+python -m scripts.run_lesson_dialogue $lesson list
+python -m scripts.run_lesson_dialogue $lesson open --at 02:47
+python -m scripts.run_lesson_dialogue $lesson ask --at 02:47 '我想往前压大嘴，为什么要先看女警？'
+python -m scripts.run_lesson_dialogue $lesson history --at 02:47
+```
+
+`ask` 返回当前的请求编号、证据和回答格式。主模型完成回答后，宿主用 `submit_reply` 工具，或运行 `python -m scripts.run_lesson_dialogue $lesson reply --at 02:47 请求编号 --answer-file 回答.json` 提交。回答文件含 `reply`、`basis` 和 `fact_refs`。写入成功后直接展示返回的 `teacher` 文本。玩家改口时，可显式撤回待答提问。终端单独运行 `ask` 会留下待答问题，在 Codex 聊天中由主模型接手。
+
 个人整局教学从同一名玩家的视角出发。完整抉择、同题短更新、之后怎样核验，会在同一次会话里分别留下记录。看课打开 `player-review.md`；逐题核对暂停点、事前依据和后来确实看见的结果，用同名的 `.lessons.json`。已有封存会话可以离线重新组课。[本轮验收和复跑说明](reports/个人课堂链路验收_20261123.md)
 
 2026-11-19 起，正式会话自动接入[本地知识手册](docs/knowledge/README.md)。模型按需通过 `get_reference` 读取条件知识卡，并在 `follow_through` 给出首选之后的分支和下一次观察点。推完不等于进塔、预期回推不等于已发生。下一帧继承计划再核对事实；安静个人帧仍不强制展开全队联动。已有运行命令无需新增参数。[本轮检查与边界](reports/知识手册接入_20261119.md)
@@ -14,8 +106,8 @@
 
 ```powershell
 $py = 'data/private/agent_study_current/mcp-env/Scripts/python.exe'
-$r = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'League of Legends/Replays/HN1-11468661236.rofl'
-$log = 'D:/WeGameApps/英雄联盟/Game/Logs/GameLogs/2026-11-14T20-24-44/2026-11-14T20-24-44_r3dlog.txt'
+$r = (Get-Item -LiteralPath (Read-Host '要复盘的 .rofl 文件路径')).FullName
+$log = (Get-Item -LiteralPath (Read-Host '同一场游戏开局的 r3dlog.txt 路径')).FullName
 $frames = 'data/private/reasoning/personal-' + (New-Guid)
 $out = 'data/private/reasoning_sessions/personal-' + (New-Guid)
 & $py -m scripts.prepare_personal_match --replay $r --game-log $log --at '738.6788940429688' '744.606' '750' '750.4241333007812' --output $frames
@@ -46,7 +138,7 @@ $env:REVIEW_MCP_PYTHON = (Resolve-Path $py).Path
 在 PowerShell 进入 `lol-coach`，把 `$log` 指向该场游戏开局的 `r3dlog.txt`。下面第一条同步命令固定历史版本。刷新器从日志认出英雄及双方分路，向 Riot 和腾讯发送版本、英雄和分路参数，本机玩家身份与回放保存在本地。
 
 ```powershell
-$log = 'D:/WeGameApps/英雄联盟/Game/Logs/GameLogs/2026-11-12T13-36-20/2026-11-12T13-36-20_r3dlog.txt'
+$log = (Get-Item -LiteralPath (Read-Host '同一场游戏开局的 r3dlog.txt 路径')).FullName
 .venv/Scripts/python.exe -m scripts.refresh_review_sources --version 16.22.1 --game-log $log --lane-profiles
 ```
 
@@ -71,7 +163,7 @@ New-Item -ItemType File -Force data/private/review_sources/poller-20261113/STOP
 在复盘前运行一次下面的更新命令。程序从 ROFL 取十人阵容和四段客户端构建号，从 Riot 选同补丁的 Data Dragon 发布版，还会按 SHA-256 核对并保存本场已审过的游戏资源。省略 `--game-dir` 可以只更新公开资料与已有规则。新构建尚无已核规则时，复盘工具会标记缺项。相同范围默认六小时复用，可加 `--force` 重新同步。一次更新失败仍可使用历史快照。
 
 ```powershell
-$r = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'League of Legends/Replays/HN1-11468661236.rofl'
+$r = (Get-Item -LiteralPath (Read-Host '要复盘的 .rofl 文件路径')).FullName
 .venv/Scripts/python.exe -m scripts.refresh_review_sources --replay $r --game-dir 'D:/WeGameApps/英雄联盟/Game'
 ```
 
@@ -89,7 +181,7 @@ data/private/agent_study_current/mcp-env/Scripts/python.exe -m scripts.inspect_a
 **从开局连续复盘一名玩家。** 以红方打野潘森这场十人局为例，下面的命令先选出会影响本人走法的时刻，再通过正式 Agent 逐帧调用只读 MCP。平静期可抽查。新的暂停点可以续讲同一道题，是否换回合由先前计划和当时的信息判断。
 
 ```powershell
-$r = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'League of Legends/Replays/HN1-11468661236.rofl'
+$r = (Get-Item -LiteralPath (Read-Host '要复盘的 .rofl 文件路径')).FullName
 $game = 'D:/WeGameApps/英雄联盟/Game'
 $py = 'data/private/agent_study_current/mcp-env/Scripts/python.exe'
 $log = Join-Path $game 'Logs/GameLogs/2026-11-14T20-24-44/2026-11-14T20-24-44_r3dlog.txt'
@@ -130,8 +222,8 @@ $eventAudit = 'data/private/native-events-' + (New-Guid) + '.json'
 
 ```powershell
 .venv/Scripts/python.exe -m pip install ".[review-mcp,map]"
-$rofl = "$env:USERPROFILE/Documents/League of Legends/Replays/HN1-11461276459.rofl"
-$log = 'D:/WeGameApps/英雄联盟/Game/Logs/GameLogs/2026-11-12T13-36-20/2026-11-12T13-36-20_r3dlog.txt'
+$rofl = (Get-Item -LiteralPath (Read-Host '要复盘的 .rofl 文件路径')).FullName
+$log = (Get-Item -LiteralPath (Read-Host '同一场游戏开局的 r3dlog.txt 路径')).FullName
 $frame = 'data/private/reasoning/personal-' + (New-Guid)
 $out = 'data/private/reasoning_sessions/round-' + (New-Guid)
 .venv/Scripts/python.exe -m scripts.reasoning prepare --vision-replay $rofl --game-log $log --at 300 --output $frame
@@ -167,7 +259,7 @@ $run = 'data/private/agent_study_current/reading-528a3c9908da4492b244b55fafd67ef
 需要从同一原始 ROFL 重建第二帧时，指定尚不存在的输出目录。使用公开合成样本则可直接运行下方测试。
 
 ```powershell
-$replay = "$env:USERPROFILE/Documents/League of Legends/Replays/HN1-11461276459.rofl"
+$replay = (Get-Item -LiteralPath (Read-Host '要复盘的 .rofl 文件路径')).FullName
 $frame = "data/private/reasoning/agent-study-320-$(New-Guid)"
 .venv/Scripts/python.exe -m scripts.reasoning prepare --vision-replay $replay --at 320 --team 100 --player Pantheon --output $frame
 .venv/Scripts/python.exe -m scripts.review_sightings_mcp probe "$frame/frame.json"
@@ -216,8 +308,10 @@ Python 3.11+为声明范围，3.13.7为实际验证环境；Linux/macOS替换为
 必须保留仓库父目录冻结分包器、16.20兼容ROFL，以及对应身份/状态/视野/兵线导出和资料缓存。无需启动游戏。
 
 ```powershell
-.venv/Scripts/python.exe scripts/analysis.py context --replay-id HN1-11360086609 --at 300 --team 100 --player 0x40000034 --output data/private/analysis/current-300-new.json
-.venv/Scripts/python.exe scripts/reasoning.py prepare --replay-id HN1-11360086609 --at 300 --team 100 --player 0x40000034 --max-chars 250000 --output data/private/reasoning/current-300-new
+$replayId = Read-Host '这场已导出回放的编号'
+$playerId = Read-Host '身份表中的本人实体编号'
+.venv/Scripts/python.exe scripts/analysis.py context --replay-id $replayId --at 300 --team 100 --player $playerId --output data/private/analysis/current-300-new.json
+.venv/Scripts/python.exe scripts/reasoning.py prepare --replay-id $replayId --at 300 --team 100 --player $playerId --max-chars 250000 --output data/private/reasoning/current-300-new
 ```
 
 `bundle.json`保留资料库与本地审计；`messages.json`只提供模型应看到的内容。不能把完整回放或审计数据一并放进模型提示。敌方隐藏期间的旧位置不能当当前坐标。

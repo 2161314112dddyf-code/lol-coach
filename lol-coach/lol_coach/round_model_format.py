@@ -265,7 +265,7 @@ def _next_tools(request, frame):
                 continue
             args['properties']['target_id'] = _choice(targets)
             args['properties']['hits']['items']['properties']['slot'] = _choice(slots)
-        elif name in done and name != 'compare_help_duration':
+        elif name in done and name not in ('compare_help_duration', 'compare_wave_plans', 'estimate_camp_exit'):
             continue
         choices.append(_object(dict(id=_choice(['q'+str(n)]), name=_choice([name]), arguments=args)))
     exposed = {tool['function']['name'] for tool in request['tools']}
@@ -294,6 +294,9 @@ def prepare_round_request(request, *, remaining_calls=None):
         props = request['response_schema']['properties']
         fields = dict(本人第一步=props['immediate_action'], 何时换手=props['switch_if'], 计划关系=props['disposition'],
                       证据编号=_list(_choice(aliases.values()), 1, min(5,len(aliases))))
+        if 'why' in props:
+            fields['判断理由'] = props['why']
+            messages[-1]['content'] += '给玩家一句为什么这样走。指出改变选择的依据，并在证据编号中引用它。'
         if 'const' not in props['change']:
             fields['当前观察'] = props['change']
         return messages, _object(fields)
@@ -371,6 +374,8 @@ def expand_round_response(request, envelope):
         packet = json.loads(request['messages'][1]['content'])
         ids = {f'E{i}': fid for i, fid in enumerate(packet['facts'], 1)}
         required = {'本人第一步', '何时换手', '计划关系', '证据编号'}
+        if 'why' in props:
+            required.add('判断理由')
         if 'const' not in props['change']:
             required.add('当前观察')
         if not isinstance(envelope, dict) or set(envelope) != required:
@@ -378,7 +383,8 @@ def expand_round_response(request, envelope):
         change = props['change']['const'] if 'const' in props['change'] else envelope['当前观察']
         return dict(answer=dict(schema=BRIEF_SCHEMA, frame_id=packet['frame_id'], change=change,
             immediate_action=envelope['本人第一步'], switch_if=envelope['何时换手'], disposition=envelope['计划关系'],
-            fact_refs=[ids[label] for label in envelope['证据编号']]))
+            fact_refs=[ids[label] for label in envelope['证据编号']],
+            **({'why':envelope['判断理由']} if 'why' in props else {})))
     if not isinstance(envelope,dict) or set(envelope) not in ({'tool_requests'},{'answer'}):
         raise ValueError('invalid_round_envelope')
     if 'tool_requests' in envelope:

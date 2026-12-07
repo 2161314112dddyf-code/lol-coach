@@ -3,6 +3,7 @@ from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
 import re
+from .decision_grounding import inventory_sample
 
 from .file_model_bridge import atomic_bytes, file_sha256
 from .reasoning_frame import canonical, digest, lookup_reference, plain
@@ -205,6 +206,7 @@ def preload_combat(bundles, root, *, previous=None, disabled=False):
             frame = updated['frame']
             ref = frame['task'].pop(KEY)
             del frame['references'][ref], updated['reference_library'][ref]
+            updated['audit'].pop('item_name_index', None)
             _seal(updated)
             result.append(updated)
         return result
@@ -217,6 +219,8 @@ def preload_combat(bundles, root, *, previous=None, disabled=False):
     catalog, fingerprint = _load_catalog(root, build, next(iter(ids), None), lineup)
     if catalog is None:
         return bundles
+    item_names = sorted({item['name'] for item in catalog['items'].values() if len(item['name']) >= 2})
+    item_name_digest = digest(item_names)
     result = []
     for bundle, pin in zip(bundles, pins):
         if pin:
@@ -242,6 +246,15 @@ def preload_combat(bundles, root, *, previous=None, disabled=False):
         ref = 'combat_' + sha
         updated['reference_library'][ref] = deepcopy(content)
         f['references'][ref] = dict(kind='combat_catalog_for_player', content_sha256=sha)
+        if sample := inventory_sample(f):
+            _, row = sample
+            ids_at_sample = {str(item['item_id']) for item in row['value']['inventory']
+                             if isinstance(item, dict) and 'item_id' in item}
+            f['references'][ref].update(static_release=catalog['static_release'],
+                item_name_index_sha256=item_name_digest,
+                observed_item_names={i:catalog['items'][i]['name'] for i in sorted(ids_at_sample)
+                                     if i in catalog['items'] and catalog['items'][i]['name']})
+            updated['audit']['item_name_index'] = item_names
         f['task'][KEY] = ref
         _seal(updated)
         result.append(updated)

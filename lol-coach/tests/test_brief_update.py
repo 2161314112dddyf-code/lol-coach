@@ -37,7 +37,8 @@ def answer(frame):
     return dict(schema=SCHEMA, frame_id=frame['frame_id'], change=brief_context(frame)['verified_contact_observation'],
                 disposition='retain' if frame['task'].get('previous_plan') else 'unanchored',
                 immediate_action='沿能退回的路等队友靠近。', switch_if='有人封住出口就先退。',
-                fact_refs=['sighting'])
+                fact_refs=['sighting'], **({'why':'刚露头的人可能封住退路，队友还需要接近。'}
+                                          if frame['task'].get('brief_reason_version') == 1 else {}))
 
 
 def test_file_packet_direct_mcp_and_local_wire_agree_without_a_full_answer():

@@ -19,7 +19,7 @@ review-mcp = ["mcp==1.30.0"]
 include = ["lol_coach*"]
 
 [tool.setuptools.package-data]
-lol_coach = ["profiles/*.json"]
+lol_coach = ["profiles/*.json", "web_classroom/*.html", "web_classroom/*.css", "web_classroom/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

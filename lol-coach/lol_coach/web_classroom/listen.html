@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>整局听课</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; background: #09191e; color: #e9efec; font: 18px/1.7 "Source Sans 3","Microsoft YaHei", sans-serif; }
+      main { display: grid; grid-template-columns: clamp(275px,27vw,380px) 1fr; min-height: 100dvh; }
+      section { padding: clamp(18px,2.5vw,36px); }
+      h1 { font: 700 clamp(27px, 2.3vw, 38px)/1.35 "STIX Two Text",SimSun,serif; color:#f3dfb3; margin: 0 0 20px; }
+      audio, select { width: 100%; }
+      #cue { border-left: 3px solid #dbbb82; background: #182e33; padding: 12px 16px; min-height: 82px; font-size: 21px; }
+      nav { display: flex; gap: 12px; margin: 12px 0; }
+      label { display: block; margin: 14px 0 5px; }
+      button, select { color: #eee6d3; background: #152c32; font: inherit; border: 1px solid #826e4f; border-radius: 3px; padding: 5px 10px; min-height:44px; }
+      button:disabled { opacity: .5; }
+      a { color: #a2e6c7; }
+      button:focus-visible, a:focus-visible, select:focus-visible { outline: 3px solid #e9c67b; }
+      iframe { display: block; width: 100%; height: 100dvh; border: 0; }
+      @media(max-width:800px) { main { display: block; } section { padding: 16px; } #cue { min-height: 0; } iframe { height: 85dvh; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section>
+        <h1 id="title">整局听课</h1>
+        <audio id="audio" src="course.wav" controls preload="metadata"></audio>
+        <p id="phase"></p>
+        <p id="cue" aria-label="当前字幕">正在读取字幕…</p>
+        <label for="stops">按游戏时间选讲解</label><select id="stops"></select>
+        <nav><button type="button" id="prev">上一处</button><button type="button" id="next">下一处</button></nav>
+        <label><input id="follow" type="checkbox" checked>课堂跟随讲解</label>
+        <label><input id="skip-repeat" type="checkbox" checked>连播时略过已听过的相同证据提示</label>
+        <p><a id="open" href="/">单独打开这一回合</a></p>
+        <p><a download href="course.wav">整局音频</a> · <a download href="course.vtt">字幕</a></p>
+      </section>
+      <iframe id="classroom" title="当前游戏时刻的复盘课堂"></iframe>
+    </main>
+    <script>
+      const byId = id => document.getElementById(id);
+      const player = byId('audio'), menu = byId('stops'), follow = byId('follow');
+      const displayTime = t => String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(Math.floor(t) % 60).padStart(2, '0');
+      async function start() {
+        const response = await fetch('timeline.json');
+        if (!response.ok) throw Error('暂时无法读取本局时间索引。');
+        const course = await response.json(), stops = course.chapters;
+        byId('title').textContent = (course.team === 200 ? '红方' : '蓝方') +
+          ({JUNGLE:'打野', SUPPORT:'辅助', UTILITY:'辅助', TOP:'上路', MIDDLE:'中路', BOTTOM:'下路'}[course.role] || '') + (course.champion === 'Pantheon' ? '潘森' : course.champion) + ' · 整局听课';
+        stops.forEach((row, i) => menu.add(new Option(displayTime(row.at) + ' · 第 ' + (i + 1) + ' 处', i)));
+        const genericNotice = '位置或命令不能证明技能命中、走到目标点或获得某笔收益。';
+        const noticeAtEnd = row => {
+          const last = row.cues.at(-1);
+          return last?.phase === 'retrospective' && last.text === genericNotice ? last : null;
+        };
+        const notices = stops.map(noticeAtEnd);
+        const audible = () => !player.muted && player.volume > 0;
+        let continuousFrom = audible() ? player.currentTime : Infinity, autoSeekEnd = null;
+        const isAutoSeek = () => autoSeekEnd !== null && Math.abs(player.currentTime - autoSeekEnd) < 0.05;
+        function skipIfHeard(i) {
+          if (!i || !byId('skip-repeat').checked || player.paused || player.seeking || !audible()) return;
+          const current = notices[i];
+          if (!current || player.currentTime < current.start || player.currentTime >= current.end) return;
+          const played = player.played;
+          for (let j = 0; j < played.length; j++) {
+            if (notices.some(earlier => earlier && earlier.end <= current.start &&
+                earlier.start >= continuousFrom && played.start(j) <= earlier.start && played.end(j) >= earlier.end)) {
+              autoSeekEnd = current.end;
+              player.currentTime = current.end;
+              return;
+            }
+          }
+        }
+        // A metadata cue fires at the spoken boundary even when timeupdate is infrequent.
+        if (window.VTTCue && player.addTextTrack) {
+          const boundaries = player.addTextTrack('metadata');
+          boundaries.mode = 'hidden';
+          notices.forEach((notice, i) => {
+            if (!i || !notice) return;
+            const boundary = new VTTCue(notice.start, notice.end, '');
+            boundary.onenter = () => skipIfHeard(i);
+            boundaries.addCue(boundary);
+          });
+        }
+        let shown = '';
+        function update() {
+          const time = (player.currentTime || 0) + 0.00005;
+          const i = Math.max(0, stops.findLastIndex(row => row.start <= time)), row = stops[i];
+          skipIfHeard(i);
+          const cue = row.cues.findLast(item => item.start <= time) || row.cues[0];
+          byId('cue').textContent = cue.text;
+          const after = cue.phase === 'retrospective';
+          byId('phase').textContent = after ? '事后回看' : '当时判断';
+          menu.value = i;
+          byId('prev').disabled = i === 0;
+          byId('next').disabled = i === stops.length - 1;
+          const url = '/?step=' + encodeURIComponent(row.step) + (after ? '&phase=after' : '');
+          byId('open').href = url;
+          if (url !== shown && follow.checked) {
+            byId('classroom').src = url;
+            shown = url;
+          }
+        }
+        function seek(i) {
+          if (i < 0 || i >= stops.length) return;
+          autoSeekEnd = null;
+          continuousFrom = Infinity;
+          player.currentTime = stops[i].start;
+          update();
+        }
+        menu.onchange = () => seek(Number(menu.value));
+        byId('prev').onclick = () => seek(Number(menu.value) - 1);
+        byId('next').onclick = () => seek(Number(menu.value) + 1);
+        player.onseeking = () => { if (!isAutoSeek()) continuousFrom = Infinity; };
+        player.onseeked = () => {
+          if (!isAutoSeek()) continuousFrom = audible() ? player.currentTime : Infinity;
+          autoSeekEnd = null;
+          update();
+        };
+        player.onvolumechange = () => {
+          if (!audible()) continuousFrom = Infinity;
+          else if (continuousFrom === Infinity && !player.seeking) continuousFrom = player.currentTime;
+        };
+        player.ontimeupdate = update;
+        follow.onchange = update;
+        update();
+      }
+      start().catch(e => byId('cue').textContent = e.message);
+    </script>
+  </body>
+</html>

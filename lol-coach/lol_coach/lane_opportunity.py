@@ -18,7 +18,7 @@ _LOWER_RIVER = dict(locator='DragonEelCamp', xz=[10500, 5170], map_id=11, build=
                     config_sha256='cddcfa0a51b90ecfed85f6cc3ebaeb5efa99a449c93312c2017ce84e7945c684')
 _MECHANICS = {
     'Pantheon': ('a6b29691bc47c346a8dcbf33cca25fb63e4aea8a0ca9af7e720fb386e74001f4',
-                 'W 指向目标跃击并眩晕。资料标注施法距离 600。'),
+                 'W 指向目标跃击并眩晕。资料标注施法距离 600。敌人站在两人之间不会像挡弹道一样拦截指向施法。落地后能否继续追击要另看保护与反打。'),
     'Caitlyn': ('90fe7ba492c8b8f49cbe5f24a9499658b61ee329587d85ad9dcc3158c1cdd0d9',
                 'W 夹子需要敌方英雄踩中，触发后束缚并提供强化爆头。'),
     'KogMaw': ('3bd9cfbbad307895c38f8249d2c1f69b498a15609a6eb680570511182827e612',

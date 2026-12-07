@@ -11,12 +11,14 @@ from .round_chain import _check_bundle, _source
 
 
 # These 16.22 footers have no GameID. The original file pairs were matched
-# during the ten-player and practice-game audits. The filename is never used.
+# during the ten-player and practice-game audits. The log digest also binds its GameID.
+# Other logs need a matching replay footer or a separately verified client download.
 _REVIEWED_PAIRS = {
-    "cf9bd72a98818d85f6ccf800c929142579831713d9e0c6e9c6194eac20f98e4f": (
-        "11461276459", "38c4e68af377eda994b90cb97e7d86b74697a7d7cf32c23ebbfe3c69eb62e912"),
-    "2febca32e5e32b182ded7dcccdcc0f2c41405d51e41115b058a5f2d7824e3692": (
-        "11461236084", "78c6200ee02d250ea7d2f5070abafc312c4bda037b4092c2bf25517fb019f91b"),
+    "cf9bd72a98818d85f6ccf800c929142579831713d9e0c6e9c6194eac20f98e4f": "38c4e68af377eda994b90cb97e7d86b74697a7d7cf32c23ebbfe3c69eb62e912",
+    "2febca32e5e32b182ded7dcccdcc0f2c41405d51e41115b058a5f2d7824e3692": "78c6200ee02d250ea7d2f5070abafc312c4bda037b4092c2bf25517fb019f91b",
+    # Original client download verified before its log rotated (red full course,
+    # 2026-11-25, request/cache/completion lines 2742/2746/2748).
+    "02fe29bdcd74eb69d182d5f22f2f2175f07a37a89df2cb44c83c6a5d3e0c744c": "00cce6bf8b7dcf893edaa3c8623c9c82186f59e70b595487c1d3cfe237de97e0",
 }
 
 
@@ -125,8 +127,6 @@ def load_review_subject(replay_path: Path, game_log_path: Path, download_log_pat
         raise ValueError("missing_or_conflicting_game_log_match_id")
     match_id = ids.pop().decode("ascii")
     reviewed_pair = _REVIEWED_PAIRS.get(replay_hash)
-    if reviewed_pair and reviewed_pair[0] != match_id:
-        raise ValueError("replay_and_game_log_match_id_mismatch")
     metadata = container_info(raw)["metadata"]
     rows = json.loads(metadata.get("statsJson", "[]"))
     if not isinstance(rows, list) or not rows or any(not isinstance(r, dict) for r in rows):
@@ -152,7 +152,7 @@ def load_review_subject(replay_path: Path, game_log_path: Path, download_log_pat
     elif download:
         match_id_source = "authenticated_client_download"
     else:
-        if reviewed_pair != (match_id, log_hash):
+        if reviewed_pair != log_hash:
             raise ValueError("replay_and_game_log_pair_unverified")
         match_id_source = "reviewed_file_pair_and_game_log"
     try:

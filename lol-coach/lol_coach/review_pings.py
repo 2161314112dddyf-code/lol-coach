@@ -240,6 +240,12 @@ def _own_travel(frame, origin, centre, external, self_state):
             ideal_walk_seconds_to_range_from_sample=round(shortfall / speed, 1) if speed and speed > 0 else None,
             cast_confirmed=None, channel_to_landing_seconds=None, landing_at_seconds=None,
             recheck='从本人当前位置重新选合法落点，核实能施法、能完成引导、落地时目标仍在且队友能接。')
+        from .teaching_evidence import EVIDENCE_VERSION
+        if frame.get('task', {}).get('teaching_evidence_version') == EVIDENCE_VERSION:
+            result['on_unavailable_R'] = dict(walk_to='estimated_marker_centre',
+                fight_deadline_seconds=None, walking_arrival_guaranteed=False,
+                check='不能飞时，先看本人能否行动、实际战场是否还在标点附近、队友能否撑到步行到场及路况。'
+                      '走得及且安全可走路接；来不及、队友已退或路线有危险就取消。')
     result['interpretation'] = ('直线算例与已下发的路径分别从包的起点计时。单点不给后续走法；'
                                 '旧位置须重查。标点取整且有画面估读误差，实走和 R 落地时间未知。')
     return result

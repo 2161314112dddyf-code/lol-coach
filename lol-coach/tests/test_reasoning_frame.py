@@ -13,6 +13,41 @@ def snapshot(bundles, at=8):
     return build_snapshot(*bundles, at=at, team=100, player='self')
 
 
+def test_personal_guidance_distinguishes_opening_rules_from_observations(bundles):
+    from unittest.mock import Mock
+    from scripts.run_review_agent import api_round_generator
+    bundle = compile_frame(snapshot(bundles))
+    frame = bundle['frame']
+    frame['decision']['at_seconds'] = 0
+    frame['task'].update(personal_action_review='personal-actions/v1', round_comparison={'lane':'jungle'})
+    frame['facts'] = {
+        'own': dict(field='personal_client_state', entity_id='self', observed_at_seconds=0, value={'inventory':[]}),
+        'lane': dict(field='lane_current_units_and_groups', entity_id='lane:mid',
+                     observed_at_seconds=0, value={'lane':'mid','count_scope':'own_team_observed_live_only','counts':[]})}
+    original = deepcopy(frame)
+    prompt, data = model_messages(bundle, {})
+    assert frame == original and json.loads(data['content'])['decision_frame'] == original
+    limits = json.loads(data['content'])['evidence_limits']
+    assert 'evidence_limits' in prompt['content']
+    assert limits['opening_origin']['basis'] == 'opening_convention'
+    assert 'fact_id' not in limits['opening_origin']
+    assert limits['opening_inventory']['fact_id'] == 'own'
+    assert limits['waves']['lanes'] == [dict(lane='mid', fact_id='lane', observed_at_seconds=0, counts_empty=True)]
+    assert limits['camps']['status'] == frame['unknowns']['camps']
+    client = Mock()
+    client.complete.return_value = {'answer': {}}
+    api_round_generator(client, [])(dict(messages=[prompt, data], response_schema={}, tools=[]))
+    on_wire = json.loads(client.complete.call_args.args[0][1]['content'])
+    assert on_wire['decision_frame'] == original and on_wire['evidence_limits'] == limits
+    frame['facts']['own']['entity_id'] = 'teammate'
+    assert 'opening_inventory' not in json.loads(model_messages(bundle, {})[1]['content'])['evidence_limits']
+    frame['decision']['at_seconds'] = 8
+    frame['facts']['lane']['available_at_seconds'] = 9
+    frame['facts']['camp'] = dict(field='personal_jungle_camp_observation', entity_id='self', observed_at_seconds=6, value={})
+    frame['facts']['lane']['value']['counts'] = [{'unit':'melee','count':2}]
+    assert 'evidence_limits' not in json.loads(model_messages(bundle, {})[1]['content'])
+
+
 def test_last_personal_build_only_supplies_dated_level_and_items(bundles):
     s = snapshot(bundles)
     at = s['context']['at_seconds']

@@ -55,6 +55,29 @@ def test_reference_loop_supplies_only_requested_data_in_user_message():
     assert 'AUDIT_SENTINEL' not in json.dumps(out)
 
 
+def test_unusable_json_draft_has_bounded_retry_and_keeps_loaded_tool_result():
+    from lol_coach.model_api import ModelDraftSyntaxError
+    calls = []
+    def generate(req):
+        calls.append(req)
+        if len(calls) == 1:
+            return request()
+        if len(calls) == 2:
+            raise ModelDraftSyntaxError('invalid object')
+        if len(calls) == 3:
+            return {'answer': {}}
+        return {'answer': answer_fixture()}
+
+    result = run_reasoning(bundle_fixture(), generate, max_calls=4)
+    assert result['status'] == 'completed'
+    assert result['reference_reads'] == ['rule1']
+    assert sum(e['event'] == 'invalid_json' for e in result['trace']) == 1
+    assert 'REFERENCE_BODY_SENTINEL' in json.dumps(calls[2])
+    calls.clear()
+    failed = run_reasoning(bundle_fixture(), generate, max_repairs=0)
+    assert failed['status'] == 'failed' and len(calls) == 2
+
+
 @pytest.mark.parametrize('response', [
     {}, [], {'answer': {}, 'tool_requests': []}, {'answer': {}, 'extra': 1}, {'answer': []},
     {'tool_requests': []}, {'tool_requests': [None]}, request(name='shell'), request(rid='../../secret'),
@@ -82,6 +105,56 @@ def test_persistent_invalid_answer_stops_after_one_repair():
     out = run_reasoning(bundle_fixture(), scripted({'answer': {}}, {'answer': {}}, {'answer': answer_fixture()}))
     assert out['status'] == 'invalid_answer' and out['model_calls'] == 2
     assert out['validation']['status'] == 'FAIL'
+
+
+def test_repaired_contract_can_still_address_first_evidence_rejection():
+    rejected = answer_fixture()
+    rejected['objective'] = 'unsupported claim'
+    accepted = answer_fixture()
+    seen = []
+    def review(candidate):
+        ok = candidate['answer']['objective'] == accepted['objective']
+        return dict(accepted=ok, issues=[] if ok else ['Ground the objective in the current observation.'])
+
+    result = run_reasoning(bundle_fixture(), scripted({'answer': {}}, {'answer': rejected}, {'answer': accepted},
+                                                     observed=seen), answer_review=review,
+                           max_calls=3, separate_evidence_repairs=True)
+    assert result['status'] == 'completed' and result['model_calls'] == 3
+    assert [e['stage'] for e in result['trace'] if e['event'] == 'repair_requested'] == ['contract', 'evidence']
+    assert [e['result']['accepted'] for e in result['trace'] if e['event'] == 'evidence_review'] == [False, True]
+    assert json.loads(seen[-1]['messages'][-2]['content']) == {'answer': rejected}
+    assert len([m for m in seen[-1]['messages'] if m['role'] == 'assistant']) == 1
+    assert json.loads(seen[-1]['messages'][-1]['content'])['validation_errors'][0]['path'] == 'evidence'
+
+
+@pytest.mark.parametrize('max_calls,max_repairs,expected', [(1,1,1), (4,0,1), (4,1,2)])
+def test_evidence_repair_respects_per_stage_and_total_limits(max_calls, max_repairs, expected):
+    result = run_reasoning(bundle_fixture(), scripted(*[{'answer':answer_fixture()} for _ in range(4)]),
+                           answer_review=lambda _: dict(accepted=False, issues=['Unsupported claim.']),
+                           max_calls=max_calls, max_repairs=max_repairs, separate_evidence_repairs=True)
+    assert result['model_calls'] == expected and result['status'] == 'invalid_answer'
+    assert result['validation']['status'] == 'FAIL'
+
+
+def test_progressive_evidence_correction_can_fix_two_distinct_issues():
+    drafts = [answer_fixture() for _ in range(3)]
+    drafts[0]['objective'] = 'first unsupported assertion'
+    drafts[1]['objective'] = 'second unsupported assertion'
+    def review(candidate):
+        claim = candidate['answer']['objective']
+        ok = claim == drafts[2]['objective']
+        return dict(accepted=ok, issues=[] if ok else [claim])
+    result = run_reasoning(bundle_fixture(), scripted(*[{'answer':a} for a in drafts]), answer_review=review,
+                           max_calls=6, max_repairs=3, separate_evidence_repairs=True)
+    assert result['status'] == 'completed' and result['model_calls'] == 3
+
+
+def test_unchanged_rejected_draft_stops_before_another_evidence_call():
+    result = run_reasoning(bundle_fixture(), scripted({'answer':answer_fixture()}, {'answer':answer_fixture()}),
+                           answer_review=lambda _: dict(accepted=False,issues=['unsupported']),
+                           max_repairs=3, separate_evidence_repairs=True)
+    assert result['status'] == 'invalid_answer' and result['model_calls'] == 2
+    assert len([e for e in result['trace'] if e['event']=='evidence_review']) == 1
 
 
 def test_no_repair_configuration_returns_invalid_immediately():

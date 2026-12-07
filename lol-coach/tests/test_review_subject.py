@@ -109,7 +109,7 @@ def test_same_players_and_filename_cannot_authenticate_another_training_game(tmp
     with pytest.raises(ValueError, match="pair_unverified"):
         review_subject.load_review_subject(replay, log)
     monkeypatch.setitem(review_subject._REVIEWED_PAIRS, hashlib.sha256(replay.read_bytes()).hexdigest(),
-                        ("123", hashlib.sha256(log.read_bytes()).hexdigest()))
+                        hashlib.sha256(log.read_bytes()).hexdigest())
     assert review_subject.load_review_subject(replay, log)["match_id_source"] == "reviewed_file_pair_and_game_log"
     log.write_bytes(log.read_bytes() + b"another session\n")
     with pytest.raises(ValueError, match="pair_unverified"):

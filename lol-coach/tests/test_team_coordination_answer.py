@@ -44,6 +44,18 @@ def test_communicate_card_marks_message_as_a_proposal_and_names_the_ally():
     assert answer['team_coordination']['response_cue'] in card
 
 
+def test_provider_must_select_the_observed_ping_and_its_own_evidence():
+    from lol_coach.review_wire import _communication_schema
+    bundle, answer = setup_coordination()
+    frame = bundle['frame']
+    ping(frame, answer)
+    wire = _communication_schema(output_schema(frame)['properties']['team_coordination'], frame, {'sent':'F08'})
+    branch = next(b for b in wire['anyOf'] if b['properties']['mode']['const'] == 'already_signaled')
+    assert 'ping_kind' in branch['required']
+    assert branch['allOf'] == [{'if':{'properties':{'ping_kind':{'const':'assist_me'}}},
+                                 'then':{'properties':{'fact_ids':{'contains':{'enum':['F08']}}}}}]
+
+
 @pytest.mark.parametrize('changes', [
     dict(recipient_id='enemy'), dict(recipient_id='0x1'), dict(recipient_id='missing'),
     dict(message=''), dict(response_cue=' '), dict(fact_ids=['h_previous']), dict(fact_ids=[]),

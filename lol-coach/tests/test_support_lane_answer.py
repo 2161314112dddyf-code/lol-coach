@@ -120,6 +120,14 @@ def test_destination_choice_is_scoped_and_cites_both_teammates(scenario):
         bind_round(bundle, 'bot', 'dragon', 5, roam_actors={'ally_mid':'j', 'ally_jungle':'m'})
     choice['fact_refs'].pop()
     assert validate_decision(answer, frame)['status'] == 'FAIL'
+    frame['task']['destination_evidence'] = 'selected-destinations/v1'
+    assert validate_decision(answer, frame)['status'] == 'FAIL'  # Explicitly assessed the jungler in why.
+    choice['why'] = '中路对手已退，先陪搭档接线。'
+    assert validate_decision(answer, frame)['status'] == 'PASS'  # Only compared staying and mid.
+    choice['preferred'] = 'river_jungle'
+    assert validate_decision(answer, frame)['status'] == 'FAIL'
+    choice['fact_refs'] = refs[:]
+    assert validate_decision(answer, frame)['status'] == 'PASS'
     choice.update(fact_refs=refs, alternative=choice['preferred'])
     assert validate_decision(answer, frame)['status'] == 'FAIL'
 

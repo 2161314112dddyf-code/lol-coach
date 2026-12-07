@@ -6,7 +6,7 @@ import json
 import math
 import struct
 
-from .movement_1622 import PANTHEON, TEN_PLAYER, _ref
+from .movement_1622 import PANTHEON, RED_JUNGLE_REPLAY, TEN_PLAYER, _ref
 from .replay_container import packets
 from .vision_regions_1622 import ward_region_observations
 from .wad import WadReader
@@ -14,6 +14,17 @@ from .wad import WadReader
 PAD_FIELD = 'data/maps/mapgeometry/map11/base_srx.materials.bin'
 BUFFS = (bytes.fromhex('0d1f00d1affc6250'),bytes.fromhex('2d532212d1affc6250'))
 BONUS_OFF = bytes.fromhex('991b47')
+
+
+def cached_faelights(path):
+    """Read the 12-pad atlas archived from the original 16.22 Map11 WAD."""
+    blob = path.read_bytes()
+    if sha256(blob).hexdigest() != '1f11646c367b2e6c41c76dfa721721e5143cb49e21fc00abac1103ab2efc3881':
+        raise ValueError('Unreviewed cached Faelight atlas')
+    rows = json.loads(blob)
+    return dict(source=rows['source'], pads=[dict(name=p['name'], center_xz=p['center_xz'],
+                polygon_xz=p['polygon_xz'], pad_entry=p['pad_key'], region_entry=p['region_key'])
+                for p in rows['pads']])
 
 
 def load_faelights(game_dir):
@@ -44,7 +55,7 @@ def faelight_intervals(raw, wards, atlas):
     registered at placement, even when the first movement observation is later.
     """
     digest = sha256(raw).hexdigest()
-    if digest not in (PANTHEON,TEN_PLAYER):
+    if digest not in (PANTHEON,TEN_PLAYER,RED_JUNGLE_REPLAY):
         raise ValueError('Unsupported Faelight replay')
     if not wards:
         return []

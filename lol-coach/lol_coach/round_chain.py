@@ -136,6 +136,8 @@ def attach_previous_plan(current_bundle, previous_bundle=None, previous_answer=N
         if previous_answer.get('schema') == 'personal-brief/v1':
             older = ((prior['task'].get('previous_plan') or {}).get('decision_card') or {})
             card = {key: previous_answer[key] for key in ('change', 'immediate_action', 'disposition', 'switch_if')}
+            if 'why' in previous_answer:
+                card['why'] = previous_answer['why']
             card['objective'] = older.get('objective') or previous_answer['immediate_action']
         else:
             card = {key: deepcopy(previous_answer[key]) for key in (

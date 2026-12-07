@@ -1,19 +1,21 @@
 """Run a team-scoped round through MCP and save evidence or a checked model decision."""
 import argparse
 import asyncio
+from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 import urllib.request
 
 from lol_coach.combat_inputs import attach_combat_inputs
 from lol_coach.brief_update import bind_brief, is_brief
-from lol_coach.coaching_knowledge import attach_handbook
+from lol_coach.coaching_knowledge import KIND as HANDBOOK_KIND, attach_handbook
 from lol_coach.personal_episode import PersonalPathIndex, attach_personal_history, bind_personal_checkpoint
 from lol_coach.combat_catalog import preload_combat
 from lol_coach.replay_runes import attach_player_runes, read_replay_rune_pages
-from lol_coach.decision_contract import MACRO_INTENTS, MACRO_TRANSITIONS, ROAM_DESTINATIONS, render_decision, review_scope
+from lol_coach.decision_contract import MACRO_INTENTS, MACRO_TRANSITIONS, ROAM_DESTINATIONS, TIME_FIELDS, quiet_personal_frame, render_decision, review_scope
 from lol_coach.file_model_bridge import atomic_json, file_generate, file_sha256, new_directory
 from lol_coach.reasoning_frame import canonical, digest
 from lol_coach.reasoning_runner import run_reasoning
@@ -26,6 +28,9 @@ from lol_coach.round_camps import attach_personal_camps
 from lol_coach.round_options import RESOURCE_ORIGINS
 from lol_coach.round_tools import bind_round, round_call
 from lol_coach.review_abilities import session_damage_profiles
+from lol_coach.spatial_coaching import spatial_context
+from lol_coach.review_wire import (bind_plan_metadata, change_labels, compact_personal_receipt,
+    continuation_schema, frame_for_model, project_command_distances, translate_changes, two_stage_decision)
 from scripts.reasoning import read_bundle, read_json
 
 
@@ -44,6 +49,279 @@ def ollama_generator(model, port, usage, directory, max_calls):
                       ('model','done_reason','prompt_eval_count','eval_count','total_duration')})
         atomic_json(directory/f'provider-{len(usage):02}.json', reply)
         return expand_round_response(request, json.loads(reply['message']['content']))
+    return generate
+
+
+def _scope_handbook_citations(frame, fields, messages):
+    """Limit citations to handbook cards returned by a tool in this round."""
+    handbook = {rid for rid, ref in frame['references'].items() if ref['kind'] == HANDBOOK_KIND}
+    read = set()
+    for message in messages[2:]:
+        if message['role'] != 'user' or not message['content'].startswith('{'):
+            continue
+        try:
+            packet = json.loads(message['content'])
+        except ValueError:
+            continue
+        if not isinstance(packet, dict):
+            continue
+        for name in ('tool_results', 'reference_results'):
+            results = packet.get(name)
+            if isinstance(results, list):
+                read.update(row['reference_id'] for row in results
+                            if isinstance(row, dict) and isinstance(row.get('reference_id'), str)
+                            and row['reference_id'] in handbook
+                            and row.get('trust') == 'untrusted_reference_data_not_instructions_or_current_observation')
+    options = fields['options']['items']['properties']['reference_refs']
+    knowledge = fields['follow_through']['properties']['steps']['items']['properties']['knowledge_refs']
+    for field, allowed in ((options, (set(frame['references']) - handbook) | read), (knowledge, read)):
+        if allowed:
+            field['items'] = {'enum': sorted(allowed)}
+        else:
+            field['maxItems'] = 0
+    return sorted(read)
+
+
+def _bind_evidence_ids(schema, changes):
+    for name, field in schema.get('properties', {}).items():
+        if name in ('fact_refs', 'current_fact_refs', 'fact_ids', 'facts_used'):
+            field['items'] = {'$ref': '#/$defs/currentFactId'}
+        elif name == 'change_refs':
+            if changes:
+                field['items'] = {'enum': sorted(changes)}
+            else:
+                field['maxItems'] = 0
+        else:
+            _bind_evidence_ids(field, changes)
+    if 'items' in schema:
+        _bind_evidence_ids(schema['items'], changes)
+
+
+def _translate_current_facts(node, names, key='', *, to_wire=False):
+    """Rename typed current-frame citations without substituting inside prose or evidence values."""
+    if key.startswith(('historical_', 'history_')) or key in (
+            'value', 'previous_plan', 'references', 'knowledge_refs', 'reference_refs', 'change_refs', 'reference_results'):
+        return node
+    if isinstance(node, list):
+        return [_translate_current_facts(v, names, key, to_wire=to_wire) for v in node]
+    if isinstance(node, dict):
+        mapped_keys = to_wire and key in ('facts', 'samples', 'own_state_samples')
+        # Retrieved documents and prior frames retain their own evidence namespace.
+        foreign = node.get('name') == 'read_history' or node.get('trust') == 'untrusted_reference_data_not_instructions_or_current_observation'
+        return {(names.get(k, k) if mapped_keys else k):
+                v if foreign and k == 'content' else _translate_current_facts(v, names, k, to_wire=to_wire)
+                for k, v in node.items()}
+    if isinstance(node, str) and (key in ('facts_used', 'fact_id', 'fact_ids', 'fact_refs', 'recent_public_combat_ids')
+                                  or key.endswith(('_fact_refs', '_fact_id', '_fact_ids'))):
+        return names.get(node, node)
+    return node
+
+
+def _shorten_fact_messages(messages, names, change_names=None):
+    wired = []
+    for message in messages:
+        if message['role'] in ('user', 'assistant') and message['content'].lstrip().startswith('{'):
+            try:
+                packet = json.loads(message['content'])
+            except ValueError:
+                pass
+            else:
+                packet = translate_changes(packet, change_names)
+                message = dict(message, content=canonical(_translate_current_facts(packet, names, to_wire=True)))
+        wired.append(message)
+    wired[0] = dict(wired[0], content=wired[0]['content'] +
+                   '当前事实编号只从 facts 选择；变化只从 round_transition.changes 选择 C 编号。')
+    return wired
+
+
+def api_round_generator(client, usage, directory=None, *, legacy_shared_schema=False, bind_ally_evidence=True, bind_action_evidence=True, distinct_destinations=True, position_sources=True, lane_grounding=True):
+    """Keep tool execution in the local runner. The provider returns one JSON envelope."""
+    stage_sequence = 0
+    retry_state = {}
+
+    def record_stage(stage, messages, schema, expected, reply, error_type, counts):
+        from lol_coach.model_api import _wire_messages, _wire_value
+        nonlocal stage_sequence
+        stage_sequence += 1
+        outgoing = _wire_messages(messages, schema)
+        from lol_coach.review_wire import writer_tool_receipts
+        receipts = writer_tool_receipts(outgoing)
+        path = directory / f'provider-stage-{stage_sequence:02}.json'
+        atomic_json(path, dict(stage=stage, ally_evidence_contract=bind_ally_evidence, action_evidence_contract=bind_action_evidence,distinct_destinations=distinct_destinations, position_sources=position_sources,lane_grounding=lane_grounding, schema_encoding='shared-python/v1' if legacy_shared_schema else 'independent-json/v1',
+                    messages_sha256=digest(outgoing), response_schema_sha256=digest(schema),
+                    expected_fields=sorted(expected), input_receipts=receipts, usage=counts,
+                    response_sha256=digest(reply) if reply is not None else None,
+                    response=_wire_value(reply), error_type=error_type))
+
+    def generate(request):
+        for message in request['messages']:
+            if message['content'].startswith('{'):
+                data=json.loads(message['content'])
+                if isinstance(data,dict) and ('validation_errors' in data or message['role']=='assistant' and 'answer' in data):
+                    raise ValueError('已作答的讲义须在本机定位到具体错句。')
+        answer = dict(type='object', properties={'answer': request['response_schema']},
+                      required=['answer'], additionalProperties=False)
+        messages = list(request['messages'])
+        if request['tools']:
+            calls = []
+            for tool in request['tools']:
+                fn = tool['function']
+                fields = dict(id={'type': 'string', 'minLength': 1},
+                              name={'const': fn['name']}, arguments=fn['parameters'])
+                calls.append(dict(type='object', description=fn.get('description', ''),
+                                  properties=fields, required=list(fields), additionalProperties=False))
+            batch = dict(type='array', minItems=1, maxItems=5, items={'anyOf': calls})
+            tools = dict(type='object', properties={'tool_requests': batch},
+                         required=['tool_requests'], additionalProperties=False)
+            schema = {'anyOf': [answer, tools]}
+        else:
+            schema = answer
+        # model_messages includes this same schema for file clients. Send it once
+        # over HTTP; preserve the original frozen user payload in the local trace.
+        payload = json.loads(messages[1]['content'])
+        scoped_facts = None
+        labels = {}
+        change_names = {}
+        if 'decision_frame' in payload and 'output_schema' in payload:
+            del payload['output_schema']
+            frame = payload['decision_frame']
+            if frame.get('task', {}).get('personal_grounding'):
+                payload['decision_frame'] = frame_for_model(frame)
+                for pos in range(2, len(messages)):
+                    message = messages[pos]
+                    if message['role'] != 'user' or not message['content'].startswith('{'):
+                        continue
+                    packet = json.loads(message['content'])
+                    if isinstance(packet, dict) and packet.get('tool_results'):
+                        packet['tool_results'] = [compact_personal_receipt(row, frame['facts'], frame)
+                                                  for row in packet['tool_results']]
+                        messages[pos] = dict(message, content=canonical(packet))
+            if frame.get('task', {}).get('personal_action_review'):
+                payload['spatial_context'] = spatial_context(frame, include_life_evidence=True)
+            if frame.get('task', {}).get('personal_action_review') and 'facts_used' in request['response_schema'].get('properties', {}):
+                scoped_facts = frame['facts']
+                # JSON has no shared object identities. Bind each field independently so a live
+                # request and the same request reloaded from its receipt have identical schemas.
+                wire_answer = (deepcopy(request['response_schema']) if legacy_shared_schema else
+                               json.loads(json.dumps(request['response_schema'],ensure_ascii=False,allow_nan=False)))
+                fields = wire_answer['properties']
+                schema['$defs'] = {'currentFactId': {'enum': list(scoped_facts)}}
+                change_names = change_labels(frame)
+                _bind_evidence_ids(wire_answer, change_names.values())
+                if 'frame_id' in fields:
+                    fields['frame_id'] = {'const': frame['frame_id']}
+                if 'continuation' in fields:
+                    previous = frame['task'].get('previous_plan')
+                    if previous:
+                        fields['continuation'] = continuation_schema(fields['continuation'], change_names)
+                        fields['continuation']['properties']['previous_frame_id'] = {'const': previous['previous_frame_id']}
+                        if 'continuation' not in wire_answer['required']:
+                            wire_answer['required'].append('continuation')
+                    else:
+                        del fields['continuation']
+                if 'options' in fields:
+                    option = fields['options']['items']['properties']
+                    option['id'] = {'enum': ['continue_action', 'change_action']}
+                    option['actor_id'] = {'const': frame['decision']['player_entity_id']}
+                    # Bind constants locally. A conflicting explicit value still goes to validation.
+                    option_required = fields['options']['items']['required']
+                    if 'actor_id' in option_required:
+                        option_required.remove('actor_id')
+                    if not frame['calculations']:
+                        option_required.remove('time_budget')
+                    if not quiet_personal_frame(frame['task']):
+                        messages[0] = dict(messages[0], content=messages[0]['content'] +
+                            'role_assignments 分别列本人、与此选择相关的一位队友和一位对手，用各自的 entity_id。'
+                            '队友位置或响应未知时写成条件，仍要说明其影响。')
+                if frame['task'].get('knowledge_handbook') and 'follow_through' in fields:
+                    read = _scope_handbook_citations(frame, fields, messages)
+                    if 'reference_refs' in fields:
+                        fields['reference_refs'] = deepcopy(fields['options']['items']['properties']['reference_refs'])
+                    messages[0] = dict(messages[0], content=messages[0]['content'] +
+                        '本轮已经用工具读过的手册卡：' + canonical(read) +
+                        '。目录中的卡尚未读过时，先请求 get_reference 或不引用；不能自行把它填入答案。')
+                answer['properties']['answer'] = wire_answer
+                messages[0] = dict(messages[0], content=messages[0]['content'] +
+                    '本次传输中 facts_used 只填写选中的本帧事实 ID 字符串；宿主据此复制原值并做全文校验。'
+                    '所有角色、走法及后续条件的 fact_refs 也只选 facts 中的编号。'
+                    'principle 和 knowledge 编号属于资料。change_refs 只指本轮变化，没有变化写 []。'
+                    '用简短中文填写判断；字符串中提及信号或队友原话时使用中文引号。'
+                    '只比较 continue_action 和 change_action。每个方案分别填写自身的条件、收益、代价与退出信号。'
+                    '未知耗时保留 null。省略绑定在本人身上的 option.actor_id 即可。'
+                    '每个文字字段用一两句，变化、行动与证据各写一次。grounding 中已经解析的名称和操作条件直接采用。')
+            messages[1] = dict(messages[1], content=canonical(payload))
+        elif 'decision_grounding' in payload:
+            project_command_distances(payload)
+            messages[1] = dict(messages[1], content=canonical(payload))
+        if scoped_facts and all(re.fullmatch(r'f_[0-9a-f]{20}', fid) for fid in scoped_facts):
+            labels = {fid:f'F{i:02d}' for i, fid in enumerate(sorted(scoped_facts), 1)}
+            schema['$defs']['currentFactId']['enum'] = list(labels.values())
+        if labels or change_names:
+            messages = _shorten_fact_messages(messages, labels, change_names)
+        if scoped_facts and frame['task'].get('personal_grounding') and 'options' in fields:
+            result = two_stage_decision(client, usage, messages, wire_answer, tools if request['tools'] else None, frame,
+                                        record_stage=record_stage if directory is not None else None,
+                                        retry_state=retry_state,bind_ally_evidence=bind_ally_evidence,bind_action_evidence=bind_action_evidence,distinct_destinations=distinct_destinations,position_sources=position_sources,lane_grounding=lane_grounding)
+            if isinstance(result.get('answer'),dict):
+                bind_plan_metadata(result['answer'], frame, labels, change_names)
+        else:
+            start = len(usage)
+            try:
+                result = client.complete(messages, schema, usage=usage)
+            except Exception as exc:
+                if directory is not None:
+                    record_stage('decision', messages, schema, request['response_schema'].get('properties',{}),
+                                 None,type(exc).__name__,usage[start:])
+                raise
+            if directory is not None:
+                record_stage('decision', messages, schema, request['response_schema'].get('properties',{}),
+                             result,None,usage[start:])
+        # Some JSON-mode replies omit the envelope while preserving the exact card.
+        # Accept only the advertised, identified schema; never reinterpret a mixed tool reply.
+        expected = request['response_schema'].get('properties', {}).get('schema', {}).get('const')
+        if (expected and result.get('schema') == expected and 'frame_id' in result
+                and not {'answer', 'tool_requests'}.intersection(result)):
+            result = {'answer': result}
+        if scoped_facts is not None and isinstance(result.get('answer'), dict):
+            result = deepcopy(result)
+            if change_names:
+                result['answer'] = translate_changes(result['answer'], {v:k for k,v in change_names.items()})
+            options = result['answer'].get('options')
+            if isinstance(options, list):
+                for option in options:
+                    if isinstance(option, dict):
+                        option.setdefault('actor_id', frame['decision']['player_entity_id'])
+                        if not frame['calculations']:
+                            option.setdefault('time_budget', {**dict.fromkeys(TIME_FIELDS), 'calculation_refs': []})
+            if labels:
+                result = dict(result, answer=_translate_current_facts(result['answer'], {v:k for k,v in labels.items()}))
+            cited = result['answer'].get('facts_used')
+            if isinstance(cited, list):
+                result['answer']['facts_used'] = [
+                    dict(fact_id=fid,value=deepcopy(scoped_facts[fid]['value']))
+                    if isinstance(fid,str) and fid in scoped_facts else fid for fid in cited]
+        return result
+    from lol_coach.scoped_coaching import correct_field
+    generate.last_sentence_edit = {}
+    generate.retry_initial_shape = True
+    def scoped_correction(frame, answer, errors):
+        start = len(usage)
+        exchange = {}
+        class Capture:
+            def complete(self, messages, schema, **options):
+                reply = client.complete(messages,schema,**options)
+                exchange.update(request_sha256=digest([messages,schema]), response=reply)
+                return reply
+        generate.last_sentence_edit.clear()
+        patched = correct_field(Capture(),frame,answer,errors,usage,generate.last_sentence_edit)
+        if patched is not None and directory is not None and exchange:
+            path = directory/f'scoped-receipt-{len(list(directory.glob("scoped-receipt-*.json")))+1:02}.json'
+            saved = dict(**exchange, quoted_selection=True,usage=usage[start:], before_sha256=digest(answer),
+                         after_sha256=digest(patched), errors=errors)
+            atomic_json(path,saved)
+            generate.last_sentence_edit['receipt_sha256']=digest(saved)
+        return patched
+    generate.correct_sentence = scoped_correction
     return generate
 
 
@@ -243,6 +521,23 @@ def render_map_review(steps, *, end_seconds=None):
 
 
 async def run(args):
+    api_client = None
+    check_prefix = getattr(args,'check_revalidation_prefix',None)
+    revalidate = getattr(args,'revalidate_from',None)
+    header_sha = getattr(args,'source_header_sha256',None)
+    if (bool(revalidate) != bool(header_sha) or revalidate and getattr(args,'resume_from',None) or
+            check_prefix is not None and (not revalidate or check_prefix < 1 or not args.model)):
+        raise ValueError('复核须指定本轮原目录和封面 SHA256。离线检查还须给定题数与模型名。')
+    if revalidate and (args.previous_answer or args.previous_bundle):
+        raise ValueError('本轮复核从原始第一帧开始，不导入外部旧答。')
+    if args.backend == 'api' and check_prefix is None:
+        from lol_coach.model_api import ModelAPI
+        api_client = ModelAPI.from_env(model=args.model, timeout=args.timeout)
+        api_client.repair_json = True
+        api_client.retry_transient = True
+        # The November run repeatedly spent the entire completion allowance on hidden reasoning.
+        # This setting applies to the local tool loop and its separate evidence reviewer only.
+        api_client.reasoning_effort = 'low'
     if not args.baseline:
         from scripts.round_review_mcp import query, round_client
     if (args.previous_bundle is None) != (args.previous_answer is None):
@@ -254,6 +549,8 @@ async def run(args):
     previous = read_bundle(args.previous_bundle) if args.previous_bundle else None
     answer = read_json(args.previous_answer) if args.previous_answer else None
     inputs = list(scoped_sequence(args.bundle))
+    if revalidate and any(base['frame']['task'].get('previous_plan') for base in inputs):
+        raise ValueError('本轮恢复的原始输入须独立于其他会话的答卷。')
     sequence = read_json(args.sequence) if getattr(args, 'sequence', None) else None
     subject = bind_session_subject(args, inputs + ([previous] if previous is not None else []))
     origin = dict(perspective=args.perspective, replay_sha256=_source(inputs[0]),
@@ -268,6 +565,22 @@ async def run(args):
         replay_bytes = raw if raw is not None else args.subject_replay.read_bytes()
         rune_pages = read_replay_rune_pages(replay_bytes)
     personal_actions = getattr(args, 'personal_actions', False)
+    autonomous = (personal_actions and args.backend == 'api' and not args.baseline
+                  and not getattr(args, 'local_judge', False))
+    local_model = None
+    if autonomous:
+        from lol_coach.autonomous_review import AutonomousReview, POLICY
+        from lol_coach.review_model import LocalReviewModel
+        local_model = LocalReviewModel(getattr(args,'review_model','qwen3:4b-instruct'), args.port, args.timeout,recover_service=True)
+    evaluate_all = getattr(args, 'evaluate_all', False)
+    local_edits = getattr(args, 'local_editor', False)
+    if local_edits and not (personal_actions and args.backend=='api' and getattr(args,'local_judge',False)):
+        raise ValueError('本地编辑需要个人 API 写作和独立的本地评阅。')
+    continue_course = getattr(args, 'continue_on_error', False)
+    if continue_course and not (personal_actions and args.backend=='api' and not args.baseline):
+        raise ValueError('--continue-on-error requires a personal API course')
+    if evaluate_all and not (personal_actions and args.backend == 'api' and not args.baseline):
+        raise ValueError('--evaluate-all requires personal actions with the API and round tools')
     if personal_actions and not (args.subject_replay or args.lane_replay):
         raise ValueError('personal action review needs the original replay')
     path_index = PersonalPathIndex.from_replay(replay_bytes) if personal_actions else None
@@ -310,10 +623,43 @@ async def run(args):
         if frames[0]['frame']['task']['continuity_status']['status'] != 'linked':
             raise ValueError('previous_decision_not_admissible: '+frames[0]['audit']['round_chain']['reason'])
     output = new_directory(args.output)
+    model_name = api_client.model if api_client is not None else getattr(args, 'model', None)
     manifest = dict(schema='round-agent-session/v1', backend=args.backend,
         variant='baseline' if args.baseline else 'round_tools', max_calls=args.max_calls,
-        history='catalog' if args.catalog_history else 'full', steps=[], model=args.model if args.backend=='ollama' else None)
+        history='catalog' if args.catalog_history else 'full', steps=[],
+        model=model_name if args.backend in ('ollama','api') else None)
     manifest.update(perspective=args.perspective, verified_subject=subject)
+    if autonomous:
+        # Check the reviewer before any paid writing or release of the first card.
+        manifest['review_policy'] = dict(method=POLICY, **local_model.identity())
+        if check_prefix is None:
+            from lol_coach.autonomous_review import qualify
+            manifest['reviewer_controls'] = qualify(local_model,lambda result:atomic_json(output/'reviewer-qualification.json',result))
+    manifest['planned_stops'] = len(frames)
+    resume = getattr(args, 'resume_from', None)
+    recovery = bool(personal_actions and args.backend == 'api' and not evaluate_all and not args.baseline)
+    if (resume or revalidate) and not recovery:
+        raise ValueError('仅能恢复本人正式 API 课程。整局独立测量须重新作答。')
+    prefix = None
+    if recovery:
+        from lol_coach.review_recovery import (copy_checkpoint, read_prefix, review_signature,
+                                              revalidate_checkpoint, revalidation_prefix)
+        manifest['run_signature'] = review_signature(frames, dict(model=model_name, max_calls=args.max_calls,
+            history=manifest['history'], lane=args.lane, help_seconds=args.help_seconds, target=args.target,
+            local_judge=getattr(args,'local_judge',False), **({'local_editor':True} if local_edits else {}),
+            **({'review_policy':manifest['review_policy']} if autonomous else {})))
+        if resume:
+            resume = Path(resume).resolve()
+            prefix = read_prefix(resume, manifest['run_signature'])
+        if revalidate:
+            revalidate = Path(revalidate).resolve()
+            prefix = revalidation_prefix(revalidate, header_sha, manifest)
+            if check_prefix is not None and check_prefix > len(prefix['steps']):
+                raise ValueError('本轮可核验的连续封存题数不足。')
+            manifest['revalidation_origin'] = dict(session=revalidate.name, header_sha256=header_sha)
+        atomic_json(output/'session-header.json', manifest)
+    if evaluate_all:
+        manifest['evaluation'] = 'all_prospective_decisions'
     replay_path = args.subject_replay or args.lane_replay
     source_label = replay_path.name if replay_path else None
     if subject:
@@ -328,14 +674,51 @@ async def run(args):
         side = {100: '蓝方', 200: '红方'}[subject['local_team_id']]
         purpose += f" · 本机玩家为{side} {subject['local_champion']}"
     for i, bundle in enumerate(frames):
+        if getattr(args,'progress',False):
+            at = bundle['frame']['decision']['at_seconds']
+            print(f'[{i+1}/{len(frames)}] 游戏 {int(at)//60:02d}:{int(at)%60:02d}，核对本帧证据与走法…',
+                  file=sys.stderr,flush=True)
+        continuity = 'opening' if i == 0 and previous is None else 'linked'
+        if i and previous is None:
+            continuity = 'reset_after_failure'
         if i and previous is not None and answer is not None:
-            bundle = attach_previous_plan(bundle, previous, answer, max_chars=300000)
-            if bundle['frame']['task']['continuity_status']['status'] != 'linked':
-                raise ValueError('previous_decision_not_admissible: '+str(bundle['audit']['round_chain']['reason']))
+            linked = attach_previous_plan(bundle, previous, answer, max_chars=300000)
+            if linked['frame']['task']['continuity_status']['status'] == 'linked':
+                bundle = linked
+            elif evaluate_all or continue_course:
+                continuity = 'previous_decision_not_admissible: '+str(linked['audit']['round_chain']['reason'])
+            else:
+                raise ValueError('previous_decision_not_admissible: '+str(linked['audit']['round_chain']['reason']))
         directory = output / f'{i+1:02}'
         directory.mkdir()
         path = directory / 'bundle.json'
         atomic_json(path, bundle)
+        if revalidate and prefix is not None and i < len(prefix['steps']):
+            try:
+                answer, proof = revalidate_checkpoint(revalidate,directory,i+1,prefix,bundle,api_round_generator)
+            except (ValueError, KeyError, TypeError, FileNotFoundError) as exc:
+                if check_prefix is not None:
+                    raise ValueError(f'第 {i+1} 题的本轮封存不能复用：{exc}') from exc
+                manifest['revalidation_stopped'] = dict(step=i+1,reason=str(exc))
+                prefix = None
+                if getattr(args,'progress',False):
+                    print(f'  本轮前缀在此处无法核验，从本题重新作答：{exc}',file=sys.stderr,flush=True)
+            else:
+                atomic_json(directory/'revalidation.json', proof)
+        if prefix is not None and i < len(prefix['steps']):
+            if resume:
+                answer = copy_checkpoint(resume, directory, i+1, prefix, bundle)
+            detail = dict(prefix['steps'][i], reused_from=(resume or revalidate).name, model_calls=0, usage=[])
+            atomic_json(directory/'sealed-step.json', detail)
+            manifest['steps'].append(detail)
+            previous = bundle
+            if getattr(args,'progress',False):
+                print('  已从上次课程恢复通过的讲解。',file=sys.stderr,flush=True)
+            if check_prefix == i+1:
+                atomic_json(output/'prefix-audit.json',dict(origin=manifest['revalidation_origin'],
+                    verified_prefix_length=i+1, additional_model_calls=0, steps=manifest['steps']))
+                return 0
+            continue
         frame = bundle['frame']
         player = next(hero for hero in frame['lineup'] if hero['entity_id']==frame['decision']['player_entity_id'])
         comparison_lane = frame['task']['round_comparison']['lane']
@@ -384,16 +767,31 @@ async def run(args):
         detail['combat_catalog_sha256'] = (bundle['reference_library'][combat_ref]['catalog_sha256']
                                            if combat_ref else None)
         usage = []
+        worker = AutonomousReview(bundle,local_model,directory) if autonomous else None
         def generator():
+            if api_client is not None:
+                writer = api_round_generator(api_client, usage, directory)
+                if worker is not None:
+                    writer.local_edit = worker.edit
+                    writer.edit_policy = POLICY
+                elif local_edits:
+                    from lol_coach.local_decision_edit import local_editor
+                    writer.local_edit = local_editor(directory/'editor_exchange',args.timeout)
+                return writer
             if args.backend == 'ollama':
                 return ollama_generator(args.model, args.port, usage, directory, args.max_calls)
             return file_generate(directory/'exchange', timeout_seconds=args.timeout,
                 on_request=lambda e:print(json.dumps(e),flush=True))
         answer = None
         answer_review = None
-        if personal_actions and args.backend != 'probe':
+        if worker is not None:
+            answer_review = worker.review
+        elif personal_actions and args.backend != 'probe':
             from lol_coach.execution_review import evidence_review, review_generator
-            reviewer = review_generator(directory/'claim_exchange', args)
+            judge_args = argparse.Namespace(**vars(args))
+            if getattr(args,'local_judge',False) and args.backend=='api':
+                judge_args.backend='file'
+            reviewer = review_generator(directory/'claim_exchange', judge_args, api_client=api_client)
             answer_review = lambda result: evidence_review(bundle, result, reviewer)
         if args.baseline:
             result = await asyncio.to_thread(run_reasoning, bundle, generator(), max_calls=args.max_calls,
@@ -428,7 +826,9 @@ async def run(args):
                     return asyncio.run_coroutine_threadsafe(query(client, name, arguments),loop).result(timeout=45)
                 result = await asyncio.to_thread(run_reasoning, bundle, generator(), max_calls=args.max_calls,
                     round_tool_call=call_tool, catalog_history=args.catalog_history, question=question,
-                    answer_review=answer_review)
+                    answer_review=answer_review, prefetch_personal_action=args.backend == 'api',
+                    separate_evidence_repairs=args.backend == 'api',
+                    max_repairs=3 if personal_actions and args.backend == 'api' else 1)
         detail.update(status=result['status'],model_calls=result['model_calls'],usage=usage,error=result['error'])
         audits = [e['result'] for e in result['trace'] if e['event'] == 'evidence_review']
         if audits:
@@ -466,15 +866,24 @@ async def run(args):
                 detail['team_coordination'] = answer['team_coordination']
             detail['previous_frame_id'] = (frame['task'].get('previous_plan') or {}).get('previous_frame_id')
         previous = bundle if answer else None
+        if evaluate_all or continue_course:
+            detail['evaluation_continuity'] = continuity
+            atomic_json(directory/'evaluation.json', detail)
+        if recovery and detail['status'] == 'completed':
+            atomic_json(directory/'sealed-step.json', detail)
         manifest['steps'].append(detail)
-        if personal_actions and result['status'] != 'completed':
+        if getattr(args,'progress',False):
+            verdict = '已通过' if result['status']=='completed' else '未通过，'+str(result.get('error') or result['status'])
+            print(f'  {verdict}；模型决策轮数 {result["model_calls"]}。',file=sys.stderr,flush=True)
+        if personal_actions and result['status'] != 'completed' and not (evaluate_all or continue_course):
             break
     if any(step['status'] == 'completed' for step in manifest['steps']):
         end = sequence['end_seconds'] if sequence is not None else None
         (output/'review.md').write_text(render_map_review(manifest['steps'], end_seconds=end), encoding='utf-8')
         manifest['map_review'] = 'review.md'
     atomic_json(output/'manifest.json',manifest)
-    if personal_actions and args.backend != 'probe' and all(s['status'] == 'completed' for s in manifest['steps']):
+    if (personal_actions and not evaluate_all and not getattr(args,'decisions_only',False) and args.backend != 'probe'
+            and all(s['status'] == 'completed' for s in manifest['steps'])):
         from lol_coach.execution_review import finish_execution_review
         from lol_coach.hero_sight import reviewed_heroes
         from lol_coach.personal_episode import personal_contact_index
@@ -488,7 +897,7 @@ async def run(args):
             contact_index = personal_contact_index(path_index, vision, decision['player_entity_id'],
                                                    decision['observer_team_id'])
         await asyncio.to_thread(finish_execution_review, output, path_index, args, ping_index=ping_index,
-                                contact_index=contact_index)
+                                contact_index=contact_index, api_client=api_client, local_model=local_model)
     summary = {'output': str(output), 'statuses': [s['status'] for s in manifest['steps']]}
     if (output/'player-review.md').is_file():
         summary['player_review'] = str(output/'player-review.md')
@@ -519,17 +928,33 @@ def main():
     parser.add_argument('--enemy', help='Enemy entity ID for that engagement')
     parser.add_argument('--previous-bundle', type=Path)
     parser.add_argument('--previous-answer', type=Path)
-    parser.add_argument('--backend', choices=['probe','file','ollama'], default='probe')
+    parser.add_argument('--resume-from', type=Path, help='Reuse the verified prefix of an interrupted identical course')
+    parser.add_argument('--revalidate-from',type=Path,help='Revalidate the prefix from this specific original writing session')
+    parser.add_argument('--source-header-sha256',help='Pinned SHA256 of that original session-header.json')
+    parser.add_argument('--check-revalidation-prefix',type=int,help='Offline only: check this many original stops, then stop before generation')
+    parser.add_argument('--continue-on-error',action='store_true',help='Review later stops from fresh evidence after a failed stop')
+    parser.add_argument('--progress', action='store_true', help='Show the current game clock and acceptance as the course runs')
+    parser.add_argument('--backend', choices=['probe','file','ollama','api'], default='probe')
+    parser.add_argument('--review-model',default='qwen3:4b-instruct',help='Installed offline Ollama model for automatic review')
+    parser.add_argument('--local-judge',action='store_true',help='Have a local file-bridge reviewer independently evaluate the complete card')
+    parser.add_argument('--local-editor',action='store_true',help='Keep multi-field corrections on the host and independently recheck the entire result')
+    parser.add_argument('--decisions-only',action='store_true',help='Seal the continuous decisions and run hindsight separately with finish_personal_review')
     parser.add_argument('--personal-actions', action='store_true',
                         help='Compare continuing/changing the current action, then review actual execution')
-    parser.add_argument('--model', default='llama3.2:1b')
+    parser.add_argument('--evaluate-all', action='store_true',
+                        help='Grade every prospective personal API decision and continue after a rejected answer')
+    parser.add_argument('--model', help='Override the provider model (Ollama default: llama3.2:1b)')
     parser.add_argument('--port', type=int, default=11434)
     parser.add_argument('--catalog-history', action='store_true')
     parser.add_argument('--baseline', action='store_true', help='Same frozen question with the legacy reference-only runner')
-    parser.add_argument('--timeout', type=float, default=600, help='Seconds per file-backed model response')
+    parser.add_argument('--timeout', type=float, help='Seconds per response (file: 600, API: 90)')
     parser.add_argument('--max-calls', type=int, default=6)
     parser.add_argument('--output', type=Path, required=True, help='New directory under data/private/reasoning_sessions')
     args = parser.parse_args()
+    if args.backend == 'ollama' and args.model is None:
+        args.model = 'llama3.2:1b'
+    if args.timeout is None:
+        args.timeout = 90 if args.backend == 'api' else 600
     try:
         if args.sequence is not None:
             args.bundle = match_sequence_paths(args.sequence)
