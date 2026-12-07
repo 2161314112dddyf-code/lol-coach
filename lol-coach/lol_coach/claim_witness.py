@@ -519,6 +519,11 @@ def mechanical_edits(witness, lines):
     for entry in lines.values():
         path, original = entry['field'], entry['text']
         value, reasons = original, []
+        if witness.get('lane_matchup'):
+            from .teaching_phase import ground_matchup_label
+            value=ground_matchup_label(witness,path,value)
+            if value!=original:
+                reasons.append('核对本局下路四名英雄的分工，用对线名单交代计划，现场人数由单独的位置观测确认。')
         if witness.get('scope_revision')==2:
             value=clean_player_field(witness,value)
             if value!=original:

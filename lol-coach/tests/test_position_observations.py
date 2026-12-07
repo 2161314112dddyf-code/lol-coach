@@ -207,3 +207,17 @@ def test_seeing_a_champion_now_cannot_cancel_a_future_fallback():
         assert not observed_fallback(w,p,bad)
     assert discarded_fallback(['team_coordination','fallback'],plan,'现在卡牌可见，故条件不成立，应按原方向继续推进。')
     assert not discarded_fallback(['team_coordination','fallback'],plan,'如果卡牌消失，就停在这里。')
+
+
+def test_lane_matchup_heading_preserves_tactics_without_claiming_four_champions_arrived():
+    from lol_coach.teaching_phase import ground_matchup_label, lane_matchup
+    frame,w=position_input()
+    w['heroes']['carry']={'side':'enemy','chinese':'大嘴'}
+    frame['task']['bottom_lane_actors']=dict(support='p',carry='a',enemy_support='e',enemy_carry='carry')
+    w['lane_matchup']=lane_matchup(frame,w)
+    plan='先跟女警同侧，等大嘴上来补刀再看技能。'
+    assert ground_matchup_label(w,'$.objective','下路四人对线初期：'+plan)=='这局下路是潘森配女警，对面是大嘴和塔姆。'+plan
+    observed='下路四人已经到齐，直接开打。'
+    assert ground_matchup_label(w,'$.objective',observed)==observed
+    frame['task']['bottom_lane_actors']['enemy_carry']='a'
+    assert lane_matchup(frame,w)=={}

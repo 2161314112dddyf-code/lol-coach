@@ -134,3 +134,26 @@ def discarded_fallback(path,original,revised):
         return False
     return bool(re.search(r'(?:该|这个|上述|触发)?条件(?:并不|不|未)成立|故.{0,40}不成立|无需.{0,12}(?:停|撤|退|等)'
                           r'|应按原方向继续推进',revised) and revised!=original)
+
+
+def lane_matchup(frame,witness):
+    roles=frame.get('task',{}).get('bottom_lane_actors') or {}
+    names={}
+    for role,side in (('carry','ally'),('support','ally'),('enemy_carry','enemy'),('enemy_support','enemy')):
+        hero=witness['heroes'].get(roles.get(role)) or {}
+        if hero.get('side')!=side or not hero.get('chinese'):
+            return {}
+        names[role]=hero['chinese']
+    return names if len(set(roles.get(r) for r in names))==4 else {}
+
+
+def ground_matchup_label(witness,path,text):
+    """A matchup title is a composition. Keep the writer's actual plan verbatim after the title."""
+    roles=witness.get('lane_matchup')
+    if not roles or path not in ('$.objective','$.macro_round.map_goal','$.lane_plan.pressure'):
+        return text
+    lead=re.match(r'^(?:下路|双人路)(?:的)?(?:四人|4人|双方双人组)(?:对线|对位)(?:初期|前期|阶段)?[：:]\s*',text)
+    if not lead:
+        return text
+    return (f"这局下路是{roles['support']}配{roles['carry']}，对面是{roles['enemy_carry']}和{roles['enemy_support']}。"
+            +text[lead.end():])

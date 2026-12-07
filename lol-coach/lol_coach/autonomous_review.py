@@ -153,6 +153,10 @@ def _pair_evidence(packet,line_id,source_id,available=None):
             if quoted_plan and source_id!='previous_plan' and not source_id.startswith('previous.'):
                 observed_text=text.replace(quoted_plan,'',1)
         facts = observations(witness,observed_text,support.get('actor'))
+        if witness.get('lane_matchup') and re.search('下路|双人路|对线|对位',observed_text):
+            roles=witness['lane_matchup']
+            facts['阵容中的下路对位']=f"己方{roles['support']}配{roles['carry']}，敌方{roles['enemy_carry']}配{roles['enemy_support']}。这是阵容分工。"
+            facts['本次暂停的比赛秒数']=witness['at']
         if path=='$.continuation.reason' and witness.get('authored_plans'):
             for label,plan in witness['authored_plans'].items():
                 if plan:
@@ -992,7 +996,7 @@ def verify_record(directory, bundle, result, audit, policy, serial):
                                position_sources=saved.get('position_sources',False),observer_snapshot=saved.get('observer_snapshot',False),
                                plan_scope=saved.get('plan_scope',False),bounded_observations=saved.get('bounded_observations',False),
                                next_observation=saved.get('next_observation',False),dated_communication=saved.get('dated_communication',False),
-                               teaching_integrity=saved.get('teaching_integrity',False))
+                               teaching_integrity=saved.get('teaching_integrity',False),matchup_sources=saved.get('matchup_sources',False))
     rebuilt, raw = checker.assess(result)
     if rebuilt!=audit or raw!=saved['verdict'] or model.responses:
         raise ValueError('当时的复核与冻结证据、原句或工具回执不符。')
@@ -1025,7 +1029,7 @@ def verify_history(directory,bundle,result,policy):
 
 
 class AutonomousReview:
-    def __init__(self, bundle, model, directory, *, movement_geometry=True, skill_scope=True, future_action_scope=True, teaching_context=True, communication_scope=True, explicit_unknowns=True, position_sources=True, observer_snapshot=True, plan_scope=True, bounded_observations=2, next_observation=True, dated_communication=True, teaching_integrity=2):
+    def __init__(self, bundle, model, directory, *, movement_geometry=True, skill_scope=True, future_action_scope=True, teaching_context=True, communication_scope=True, explicit_unknowns=True, position_sources=True, observer_snapshot=True, plan_scope=True, bounded_observations=2, next_observation=True, dated_communication=True, teaching_integrity=2, matchup_sources=True):
         self.movement_geometry=movement_geometry
         self.skill_scope=skill_scope
         self.future_action_scope=future_action_scope
@@ -1039,6 +1043,7 @@ class AutonomousReview:
         self.next_observation=next_observation
         self.dated_communication=dated_communication
         self.teaching_integrity=teaching_integrity
+        self.matchup_sources=matchup_sources
         self.bundle = bundle
         self.model = model
         self.directory = directory
@@ -1063,6 +1068,9 @@ class AutonomousReview:
             if support['ids']:
                 entry['support']=support
         packet['witness']=freeze(frame,decision_grounding(frame),movement_geometry=self.movement_geometry,skill_scope=self.skill_scope)
+        if self.matchup_sources:
+            from .teaching_phase import lane_matchup
+            packet['witness']['lane_matchup']=lane_matchup(frame,packet['witness'])
         if self.position_sources:
             from .position_observations import sample_pairs
             packet['witness']['sample_pairs']=sample_pairs(frame,packet['witness'])
@@ -1120,7 +1128,7 @@ class AutonomousReview:
         audit,raw = self.assess(result)
         self.review_count += 1
         self._save('decision-audit',self.review_count,dict(verdict=raw,audit=audit,movement_geometry=self.movement_geometry,skill_scope=self.skill_scope,
-                        future_action_scope=self.future_action_scope,teaching_context=self.teaching_context,communication_scope=self.communication_scope,explicit_unknowns=self.explicit_unknowns,position_sources=self.position_sources,observer_snapshot=self.observer_snapshot,plan_scope=self.plan_scope,bounded_observations=self.bounded_observations,next_observation=self.next_observation,dated_communication=self.dated_communication,teaching_integrity=self.teaching_integrity))
+                        future_action_scope=self.future_action_scope,teaching_context=self.teaching_context,communication_scope=self.communication_scope,explicit_unknowns=self.explicit_unknowns,position_sources=self.position_sources,observer_snapshot=self.observer_snapshot,plan_scope=self.plan_scope,bounded_observations=self.bounded_observations,next_observation=self.next_observation,dated_communication=self.dated_communication,teaching_integrity=self.teaching_integrity,matchup_sources=self.matchup_sources))
         return audit
 
     def edit(self, frame, answer, errors, trace):
@@ -1140,6 +1148,9 @@ class AutonomousReview:
     def _edit_fields(self, frame, answer, targets, packet):
         pending, proposed = {}, []
         witness = freeze(frame,decision_grounding(frame))
+        if self.matchup_sources:
+            from .teaching_phase import lane_matchup
+            witness['lane_matchup']=lane_matchup(frame,witness)
         if self.position_sources:
             from .position_observations import sample_pairs
             witness['sample_pairs']=sample_pairs(frame,witness)
