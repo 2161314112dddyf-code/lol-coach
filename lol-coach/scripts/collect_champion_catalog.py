@@ -14,9 +14,19 @@ from lol_coach.champion import normalize
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--offline',action='store_true')
+    parser.add_argument('--zh-names',action='store_true',help='只更新本机复盘用于核对英雄身份的固定版本国服名称')
     args=parser.parse_args()
     patch='16.20.1';store=ROOT/'data/research/champion_catalog'
     client=EvidenceClient(store,timeout=12,retries=0,interval=.5)
+    if args.zh_names:
+        from lol_coach.roster_language import PATCH, PROFILE, SOURCE, normalize_names
+        evidence,payload=client.fetch('champion-names-cn-'+PATCH,SOURCE,expect_json=True,offline=args.offline)
+        if not payload:
+            raise ValueError('未取得可核对的固定版本国服名称。')
+        profile=normalize_names(payload,evidence)
+        save_json(PROFILE,profile)
+        print(f"{PATCH} 国服英雄名称 {len(profile['names'])} 个，源文件 SHA-256 {profile['sha256']}")
+        return
     evidence,catalog=client.fetch('champion-catalog-'+patch,
         f'https://ddragon.leagueoflegends.com/cdn/{patch}/data/en_US/champion.json',expect_json=True,offline=args.offline)
     if not catalog or catalog.get('version')!=patch:raise ValueError('Fixed-version catalog unavailable')

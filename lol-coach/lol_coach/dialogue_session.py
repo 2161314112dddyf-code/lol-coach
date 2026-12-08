@@ -18,7 +18,7 @@ def load_checkpoint(session, step):
     return checked_checkpoint(session, step, manifest)
 
 
-def checked_checkpoint(session, step, manifest):
+def checked_checkpoint(session, step, manifest, *, attempt=None):
     """Verify one decision against the supplied session index, including an interrupted run's index."""
     if manifest.get('schema') != 'round-agent-session/v1' or manifest.get('perspective') != 'personal':
         raise ValueError('需要本人视角的复盘会话。')
@@ -30,6 +30,10 @@ def checked_checkpoint(session, step, manifest):
         raise ValueError('这个暂停点还没有封存的答卷。')
     directory = session / f'{step:02}'
     raw = (directory / 'bundle.json').read_bytes()
+    if attempt is not None:
+        if attempt.resolve()!=attempt or attempt.parent!=directory/'attempts':
+            raise ValueError('订正资料不在这个暂停点的尝试目录内。')
+        directory=attempt
     if sha256(raw).hexdigest() != row['input_sha256']:
         raise ValueError('暂停点输入与封存摘要不符。')
     bundle = json.loads(raw)

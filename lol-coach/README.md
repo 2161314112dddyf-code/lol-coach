@@ -1,15 +1,15 @@
 # 项目运行手册
 
-[Agent 自主复核实测](reports/Agent自主复核验收_20261207.md) · [蓝方 23 停示范课与人工编辑记录](reports/蓝方23停点整局盲测_20261207.md) · [两局原课堂与验收记录](reports/最终交付验收_20261207.md) · [界面三轮实测](reports/课堂界面三轮验收_20261202.md)
+[整局续跑与教学复核](reports/整局续跑验收_20261208.md) · [此前的自主复核实测](reports/Agent自主复核验收_20261207.md) · [蓝方 23 停示范课与人工编辑记录](reports/蓝方23停点整局盲测_20261207.md) · [两局原课堂与验收记录](reports/最终交付验收_20261207.md) · [界面三轮实测](reports/课堂界面三轮验收_20261202.md)
 
 ### 打开网页课堂
 
 这台电脑上可双击[红方打野课堂](打开复盘课堂.cmd)或[蓝方辅助课堂](打开蓝方辅助课堂.cmd)。启动器优先打开本机同阵营、同位置最新通过整局审核并已配好音的课堂。已有示范课分别有 36 和 23 个停点，都有地图、追问和本机合成的整局音轨。关闭启动窗口即可结束服务。这两间课堂使用本机保存的对局和讲义。在新电脑上，请用自己的回放与开局日志运行下面的 `scripts.review_match --serve`，生成对应课堂。
 
-蓝方启动器会选择已完成独审和配音的辅助潘森课堂。已有的 23 停示范课中，22 停曾由 Codex 编辑。相邻停点承接上一停封存的决定。24:04 可以看卡特靠近卡牌时，潘森为什么先捏住 W。双击启动器会自动选择空闲端口。本机答疑可直接解释这一步的理由、改选条件及当时查得到的事实。[直接进 24:04](http://127.0.0.1:8797/?step=21)
+蓝方启动器会选择已完成独审和配音的辅助潘森课堂。打开后可以跳到 18:02，看女警和潘森能否对同一个剑圣出手，也可以跳到 24:04，看卡牌附近重新出现了谁。点回看可查看随后实际发生的动作，点提问可查当时的理由和改选条件。12 月 7 日的示范课包含 22 处 Codex 编辑，仍可用原目录单独打开。
 
 ```powershell
-.\.venv\Scripts\python.exe -m scripts.run_classroom data/private/reasoning_sessions/blue-blind-delivery-1207-combined-class --narration data/private/blue-blind-delivery-1207-combined-audio --local-answers --port 0 --open-browser
+.\打开蓝方辅助课堂.cmd
 ```
 
 红方打野潘森的回放约 23 分 09 秒。讲解包含当时能看见的局面、回放记录的动作和下次打法。点“听整局”可以连续收听，也可以直接到 04:31 看下路这一手。[红方课堂](http://127.0.0.1:8786/?step=5)
@@ -39,7 +39,17 @@ $py = 'data/private/agent_study_current/mcp-env/Scripts/python.exe'
 & $py -X utf8 -m scripts.review_match --replay $replay --game-log $log --sequence $sequence --serve
 ```
 
-正式生成被打断时，同一条命令加 `--resume-from $oldSession`。`$oldSession` 是上次打印的会话目录。程序在新目录里复用从开局连续通过且摘要匹配的答卷，从第一个缺题恢复。代码、模型参数或冻结输入变化时需重新作答。恢复不会把旧课的事后内容送回事前决策。
+如果中途退出，把命令打印的课程目录赋给 `$session`。下次用同一场回放、同一份日志和选点序列恢复。已签收的停点保留原件。未签收的停点先在本机重跑工具，逐段匹配保存的 DeepSeek 回包，只有尚缺的写作阶段才发起新请求。若请求发出后电脑关机、回包尚未保存，计费以服务商记录为准。
+
+```powershell
+& $py -X utf8 -m scripts.review_match --replay $replay --game-log $log --sequence $sequence --resume-job $session --serve
+```
+
+只想用本机重审已有首稿时，运行 `& $py -m scripts.resume_review_job $session --repair`。输出会写明已经签收多少停、下一停是否尚缺首稿。整局的 30 秒事后讲评在所有停点签收后开始。旧格式会话保留 `--resume-from $oldSession` 入口，恢复结果写到新目录。
+
+如果独立检查发现已经签收的教学内容有误，正式入口会从最早出错的一停建立修订。此前每停的答卷、回包与签收记录逐件核对。该停用原首稿重审，只要新建议改变，后续各停就跟着它重新判断。旧课程仍可查阅。独立报告里的 `revision` 会列出沿用的停数和用原稿重审的起点。
+
+事后讲评有自己的复核。程序保留 DeepSeek 看到的短窗及首稿，在本机逐句对照暂停时的建议、随后带时刻的动作、下一次可用的判断。若讲评被退回，正常入口会尝试用已有原稿在本机续审。单独运行这一步可给 `scripts.finish_personal_review` 加 `--existing-drafts-only`。尚未整局发布的讲评若混进审稿批注，程序先归档原签收件，再复核给玩家看的版本。已有整局音轨时，`--resume-job ... --serve` 会先检验课程、语音及字幕的对应关系，再打开播放器。
 
 如需重现以前由人工审稿的实验，可显式指定 `--local-judge --local-editor` 使用文件桥。正式课程的自动复核策略、权重摘要与逐停回执会写入新会话。不同策略的课程分别计数。若运行中修改了代码，可以用 `--revalidate-from $oldSession --source-header-sha256 $headerHash` 逐卡重验原始来源、前答和工具计算。`$headerHash` 是原运行开始时固定的 `session-header.json` 的 SHA-256。
 

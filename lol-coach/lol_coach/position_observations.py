@@ -5,6 +5,127 @@ import re
 from .relative_positions import bearing, champion_aliases
 
 
+_SCREEN_GAP=re.compile(r'在你(?:的)?(?:屏幕|画面)(?:上)?(?:偏|的)?(?P<direction>东北|东南|西北|西南|东|西|南|北)'
+                       r'[、，,\s]+(?:同一屏幕?|同屏)(?:相距|距离)?\s*(?:大约|约)?\s*(?P<gap>\d+(?:\.\d+)?)\s*码')
+
+
+def player_map_wording(frame,text):
+    """Express a verified map distance in map coordinates, without attributing a camera position."""
+    if not isinstance(text,str) or not _SCREEN_GAP.search(text):
+        return text
+    from .decision_grounding import decision_grounding
+    actors=decision_grounding(frame).get('relative_positions',{}).get('own_to_hero',[])
+    at=frame['decision']['at_seconds']
+    def measured(match):
+        prefix=re.split('[。；;！？\n]',text[:match.start()])[-1].casefold()
+        if re.search('如果|假如|要是|是否|能否|一旦|若',prefix):
+            return match[0]
+        number=match['gap']
+        tolerance=.5*(10**-len(number.partition('.')[2]))
+        peers=[a for a in actors if a['direction']==match['direction'] and abs(a['gap']-float(number))<=tolerance
+               and len(a.get('sampled_at',[]))==2 and all(0<=at-t<=1 for t in a['sampled_at'])
+               and any(alias.casefold() in prefix for alias in champion_aliases(a['champion']))]
+        if len(peers)!=1:
+            return match[0]
+        return f"在你{match['direction']}方向，两个地图样点相距约{number}码"
+    return _SCREEN_GAP.sub(measured,text)
+
+
+def allied_wave_positions(frame,witness):
+    """Measure from the player's fresh sample to observed allied minions of each lane."""
+    from .relative_positions import _point
+    decision=frame['decision']
+    at=decision['at_seconds']
+    team=decision['observer_team_id']
+    player=witness['heroes'].get(decision['player_entity_id'],{}).get('last_position')
+    if not player or not 0<=at-player['at']<=1 or not _point(player['xz']):
+        return {}
+    result={}
+    for fact in frame['facts'].values():
+        if fact['field']!='lane_current_units_and_groups':
+            continue
+        v=fact.get('value') or {}
+        available=fact.get('available_at_seconds',fact.get('observed_at_seconds'))
+        if (v.get('observer_team_id')!=team or v.get('count_scope')!='own_team_observed_live_only' or
+                v.get('lane') not in ('top','mid','bot') or type(available) not in (int,float) or not 0<=available<=at):
+            continue
+        points=[]
+        for unit in v.get('units',[]):
+            sampled=unit.get('sampled_at')
+            if (type(sampled) in (int,float) and 0<=at-sampled<=1 and _point(unit.get('last_xz'))
+                    and unit.get('team_id',team)==team):
+                points.append((bearing(player['xz'],unit['last_xz'])['gap'],sampled,unit['last_xz']))
+        if points:
+            gap,when,xz=min(points)
+            result[v['lane']]=dict(player_at=player['at'],unit_at=when,xz=xz,gap=gap,count=len(points))
+    return result
+
+
+def sampled_orders(frame, *, include_stops=True):
+    """Compare the player's last observed order at each stop, separately from advice and execution."""
+    from .relative_positions import _point
+    d=frame['decision']
+    prior=frame['task'].get('previous_plan') or {}
+    def latest(facts,cutoff,previous=None):
+        rows=[]
+        for r in facts.values():
+            t=r.get('observed_at_seconds')
+            available=r.get('available_at_seconds',t)
+            if (r.get('field')!='personal_movement_sample' or r.get('entity_id')!=d['player_entity_id'] or
+                    r.get('unit')!='map11_world_xz' or type(t) not in (int,float) or
+                    type(available) not in (int,float) or not 0<=t<=available<=cutoff or
+                    previous is not None and r.get('previous_frame_id')!=previous):
+                continue
+            value=r.get('value') or {}
+            origin=value.get('start_xz')
+            nodes=value.get('commanded_path_xz')
+            if not _point(origin) or not isinstance(nodes,list) or not nodes or not all(_point(x) for x in nodes):
+                continue
+            first=next((x for x in nodes if x!=origin),None)
+            if first is not None:
+                rows.append(dict(at=t,first=bearing(origin,first)['direction'],goal=bearing(origin,nodes[-1])['direction']))
+            elif include_stops:
+                rows.append(dict(at=t,first='重合',goal='重合'))
+        return max(rows,key=lambda r:r['at'],default=None)
+    result={'本停':latest(frame['facts'],d['at_seconds'])}
+    cutoff=prior.get('previous_at_seconds')
+    if prior.get('previous_frame_id') and type(cutoff) in (int,float) and 0<=cutoff<d['at_seconds']:
+        result['上停']=latest(prior.get('historical_facts',{}),cutoff,prior['previous_frame_id'])
+    return {k:v for k,v in result.items() if v}
+
+
+_LAST_ORDER = re.compile(r'(?P<actor>你(?:的)?|本人(?:的)?)?最后一条(?:移动)?(?:指令|命令)'
+                         r'(?:又|已|刚刚)?(?:改成|改为|点|是)?(?:向|朝)(?P<heading>东北|东南|西北|西南|东|西|南|北)'
+                         r'(?:方)?(?=[，,。；;！？]|$)')
+
+
+def correct_reported_order(orders, text):
+    """Correct an explicit account of the student's latest order from its recorded path."""
+    current=orders.get('本停')
+    if not current or current['first']!=current['goal']:
+        return text
+    if current['goal']=='重合':
+        # Preserve a warning against advancing. The last click itself supplies no bearing.
+        def caution(match):
+            prefix=re.split(r'[。；;！？\n]',text[:match.start()])[-1]
+            if re.search('上一?停|上次|教练说|建议是|曾经|如果|假设|若|[“「]',prefix):
+                return match[0]
+            return match[1]+'先别'
+        text=re.sub(r'(^|[，,；;。]|你|本人)(?:不要|不|别)(?:再)?(?:沿着?|顺着|按照|按)(?:原来|刚才|上一条|最后一条|旧|原|当前)'
+                    r'(?:的)?(?:移动)?(?:指令|命令)(?:的方向)?(?:继续)?(?=(?:向|往|朝)[东南西北])',caution,text)
+    def measured(match):
+        prefix=re.split(r'[。；;！？\n]|但(?=本帧|本停|现在)',text[:match.start()])[-1]
+        if (re.search(r'上次|上一?停|前一|假如|如果|要是|一旦|若|假设|接下来|建议|准备|是否|[“「]',prefix)
+                or match['heading']==current['goal']):
+            return match[0]
+        if not match['actor'] and not re.search(r'(?:本帧|本停)本人[^，,。]{0,24}[，,]\s*$',prefix):
+            return match[0]
+        if current['goal']=='重合':
+            return f"你在{current['at']:.2f}秒发出的移动指令起终点重合，没有行进方向"
+        return f"你在{current['at']:.2f}秒发出的移动指令，首段和终点都朝{current['goal']}"
+    return _LAST_ORDER.sub(measured,text)
+
+
 def sample_pairs(frame, witness):
     player=frame['decision']['player_entity_id']
     team=frame['decision']['observer_team_id']
@@ -233,10 +354,15 @@ def dated_player_displacement(witness, text):
 
 def observed_stop_instruction(witness, field, quote, actor):
     """Check both sides of an explicit future sight → stop instruction, independently of a model's chosen source."""
-    if not witness.get('teaching_integrity') or not (field.endswith(('.action','.role')) or field=='$.immediate_action'):
+    from .claim_witness import trigger_field
+    expanded=witness.get('option_outcomes',0)>=10
+    if not witness.get('teaching_integrity') or not (field.endswith(('.action','.role')) or field=='$.immediate_action' or expanded and trigger_field(field)):
         return False
     hit=re.fullmatch(r'(?:一旦|如果|若)(.{2,80})[，,](?:你|本人)?(?:就先|就|先)(?:停步|收手|停下|回撤)'
                      r'(?:不再(?:往前|前压|追击))?[。；;！？]?',quote.strip())
+    if not hit and expanded:
+        hit=re.fullmatch(r'(?:一旦|如果|若)(.{2,80})[，,](?:就|先)?停止(?:靠过去|接近|前压)[，,]'
+                         r'(?:改在|先在)能看见双方的位置停住[。；;！？]?',quote.strip())
     if not hit:
         return False
     heroes=witness['heroes']
@@ -258,6 +384,8 @@ def observed_stop_instruction(witness, field, quote, actor):
                 subject not in witness.get('observer_states',{})):
             return False
         between=re.fullmatch(r'在(?:你|本人)(?:与|和)(.{1,15})之间(?:露头|出现|现身)',alt)
+        if not between and expanded:
+            between=re.fullmatch(r'(?:出现|现身)在(?:你|本人)(?:与|和)(.{1,15})之间',alt)
         if between:
             if not any(any(n.casefold()==between[1].casefold() for n in champion_aliases(h['name']))
                        for key,h in heroes.items() if key!=subject):

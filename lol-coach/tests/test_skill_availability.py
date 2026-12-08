@@ -117,3 +117,13 @@ def test_scoped_skill_repair_sends_one_sentence_and_preserves_rejected_tactics()
     assert allowed_packet(seen[0],CORRECT)
     assert not allowed_packet(dict(seen[0],facts=['潘森早就交过 W']),CORRECT)
     assert fixed['immediate_action']=='先与女警保持同侧。如果技能栏显示W已学且可用，塔姆前压时你还有一次出手机会。'
+def test_waiting_for_own_hud_can_never_verify_a_cast_enemy_skill_or_extra_claim():
+    from lol_coach.skill_availability import waits_for_own_ready_icon
+    witness=dict(option_outcomes=2,sample_pairs={'owner':'p'})
+    entry=dict(field='$.role_assignments[0].role',support={'actor':'p'})
+    cue='W 未确认亮着前只保留威胁，不先手。'
+    assert waits_for_own_ready_icon(witness,entry,cue)
+    for changed in ('W 已经就绪，不先手。','敌方 W 没确认亮着前不先手。',cue+'他已经交过 W。'):
+        assert not waits_for_own_ready_icon(witness,entry,changed)
+    assert not waits_for_own_ready_icon(witness,{**entry,'support':{'actor':'a'}},cue)
+    assert not waits_for_own_ready_icon({**witness,'option_outcomes':True},entry,cue)

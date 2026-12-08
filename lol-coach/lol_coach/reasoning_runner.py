@@ -5,6 +5,7 @@ host and receives only model-facing messages, tool definitions and the answer
 schema. Tests use scripted callbacks, not real language model intelligence.
 """
 from copy import deepcopy
+import re
 
 from .brief_update import brief_context, is_brief
 from .model_api import ModelDraftSyntaxError
@@ -138,7 +139,48 @@ def _full_messages(frozen, schema, round_tool_call, catalog_history, question, m
     return messages, tools
 
 
-def _count_field_edits(attempts,stage,paths,before,after):
+def _repair_scopes(errors,initial,answer):
+    """Keep a bounded retry count for each independently quoted original sentence.
+
+    If a later quote no longer locates one exact original span, all such rewrites
+    in its field share the usual field limit. The overall call ceiling still applies.
+    """
+    from .autonomous_review import _at,_path,_quoted_disputes
+    grouped={}
+    for err in errors:
+        field=err['message'].partition(' 原句')[0] if err['path']=='evidence' else err['path']
+        grouped.setdefault(field,[]).append(err)
+    scopes={}
+    for field,items in grouped.items():
+        scopes[field]={field}
+        if any(e['path']!='evidence' for e in items):
+            continue
+        try:
+            source=_at(initial,_path(field))
+            current=_at(answer,_path(field))
+        except (ValueError,KeyError,IndexError,TypeError):
+            continue
+        if not isinstance(current,str) or not isinstance(source,str):
+            continue
+        quotes=_quoted_disputes({'original':current,'issues':[e['message'] for e in items]})
+        if not quotes:
+            continue
+        keys=set()
+        for quote in quotes:
+            prose=quote.strip('。；;！？?! \n')
+            start=source.find(prose)
+            if not prose or start<0 or source.count(prose)!=1:
+                keys.add(field)
+                continue
+            # Overlapping excerpts of the same authored sentence share one budget.
+            bounds=list(re.finditer(r'[^。；;！？?!\n]+',source))
+            keys.update((field,i) for i,match in enumerate(bounds)
+                        if match.start()<start+len(prose) and match.end()>start)
+        scopes[field]=keys or {field}
+    return scopes
+
+
+def _count_field_edits(attempts,stage,paths,before,after,scopes=None):
     from .autonomous_review import _at,_path
     absent=object()
     def read(card,path):
@@ -148,7 +190,8 @@ def _count_field_edits(attempts,stage,paths,before,after):
             return absent
     changed={path for path in paths if read(before,path)!=read(after,path)}
     for path in changed or paths:
-        attempts[stage,path]=attempts.get((stage,path),0)+1
+        for key in (scopes or {}).get(path,(path,)):
+            attempts[stage,key]=attempts.get((stage,key),0)+1
 
 
 def run_reasoning(bundle, generate, *, max_calls=6, max_repairs=1,
@@ -180,6 +223,7 @@ def run_reasoning(bundle, generate, *, max_calls=6, max_repairs=1,
     brief = is_brief(frozen['frame'])
     field_repairs=bool(separate_evidence_repairs and getattr(generate,'edit_policy',None)=='autonomous-local-review/v1')
     field_attempts={}
+    first_answer=None
     if brief:
         context = brief_context(frozen['frame'])
         tools = []
@@ -322,6 +366,8 @@ def run_reasoning(bundle, generate, *, max_calls=6, max_repairs=1,
             if not isinstance(response['answer'], dict):
                 return result('failed', 'answer must be a JSON object')
             answer = response['answer']
+            if first_answer is None and getattr(generate,'repair_original_clauses',False):
+                first_answer=deepcopy(answer)
             if max_repairs > 1 and canonical(answer) in rejected_drafts:
                 return result('invalid_answer', 'Repair repeated a previously rejected decision')
             validation = validate_decision(answer, frozen['frame'])
@@ -374,7 +420,9 @@ def run_reasoning(bundle, generate, *, max_calls=6, max_repairs=1,
                 local_edit = getattr(generate,'local_edit',None)
                 paths = {e['message'].partition(' 原句')[0] if e['path']=='evidence' else e['path']
                          for e in validation['errors']}
-                used=(max((field_attempts.get((stage,p),0) for p in paths),default=0)
+                scopes=(_repair_scopes(validation['errors'],first_answer,answer) if field_repairs and
+                        stage=='evidence' and getattr(generate,'repair_original_clauses',False) else {})
+                used=(max((field_attempts.get((stage,k),0) for p in paths for k in scopes.get(p,(p,))),default=0)
                       if field_repairs else repair_counts[repair_bucket])
                 if calls>=max_calls or used>=max_repairs:
                     return result('invalid_answer','逐句纠错已到本题预算。')
@@ -400,7 +448,7 @@ def run_reasoning(bundle, generate, *, max_calls=6, max_repairs=1,
                         return result('invalid_answer','本机编辑未能提交有效修订。')
                     repair_counts[repair_bucket] += 1
                     if field_repairs:
-                        _count_field_edits(field_attempts,stage,paths,answer,scoped_patch)
+                        _count_field_edits(field_attempts,stage,paths,answer,scoped_patch,scopes)
                     trace.append(dict(event='local_editor_revision',call=calls+1,before_sha256=validation['answer_sha256'],
                                       **({'policy':generate.edit_policy} if hasattr(generate,'edit_policy') else {})))
                     continue
@@ -408,7 +456,7 @@ def run_reasoning(bundle, generate, *, max_calls=6, max_repairs=1,
                     return result('invalid_answer','现有证据无法将这次退回限定为一句可核实的错误。')
                 repair_counts[repair_bucket]+=1
                 if field_repairs:
-                    _count_field_edits(field_attempts,stage,paths,answer,scoped_patch)
+                    _count_field_edits(field_attempts,stage,paths,answer,scoped_patch,scopes)
                 trace.append(dict(event='scoped_sentence_edit',call=calls+1,**getattr(generate,'last_sentence_edit',{})))
                 continue
             if max_repairs > 1:

@@ -42,6 +42,23 @@ def skill_unknowns(frame):
     return {h['entity_id']:skill_knowledge(frame,h['entity_id'])['unknown'] for h in frame.get('lineup',[])}
 
 
+def waits_for_own_ready_icon(witness,entry,quote):
+    """Withholding an engage until the player sees their HUD is possible regardless of cooldown."""
+    if witness.get('option_outcomes',0)<2:
+        return False
+    field=entry['field']
+    owner=(witness.get('sample_pairs') or {}).get('owner')
+    if field!='$.immediate_action' and (not owner or (entry.get('support') or {}).get('actor')!=owner or
+            not (field.endswith(('.action','.role','.required_action')))):
+        return False
+    text=re.sub(r'\s+','',quote).strip('。；;！？')
+    return bool(re.fullmatch(r'(?:自己(?:的)?|你(?:的)?)?(?:[QWER](?:的)?(?:图标)?(?:还|仍)?(?:未|没|没有)确认'
+                             r'(?:亮着|亮起|可用|就绪)|(?:还|仍)?(?:未|没|没有)确认[QWER](?:的图标)?'
+                             r'(?:亮着|亮起|可用|就绪))(?:之)?(?:前|以前)[，,]?'
+                             r'(?:(?:就|先|只)?(?:保留威胁|把技能留住|留作后手)[，,])?'
+                             r'(?:先)?(?:不|别|不要)(?:先手|开团|交技能|交[QWER]|动手)',text))
+
+
 def unknown_skill_subject(witness, field, quote):
     from .relative_positions import champion_aliases
     # Accept a statement about the limits of observation only, not a negative cast

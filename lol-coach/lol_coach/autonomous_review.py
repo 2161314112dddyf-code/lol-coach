@@ -8,6 +8,7 @@ from .claim_witness import (action_alignment_fix, constant_spell_ranges, current
                             observations, supported_rendezvous, trigger_field, waiting_for_cast_range)
 from .decision_grounding import _coaching_lines, decision_grounding, inventory_contradictions
 from .file_model_bridge import atomic_json
+from .teaching_phase import lost_option_switch,observable_option_switch
 from .local_decision_edit import apply_frame_edits
 from .reasoning_frame import canonical, digest
 from .review_recovery import _verify_tools
@@ -135,6 +136,31 @@ def _current_source(line, proposed, evidence):
     return proposed
 
 
+def _past_excerpt(text,witness):
+    if witness.get('option_outcomes',0)>=12:
+        from .review_observations import quoted_prior_reason
+        quote=quoted_prior_reason(witness,text)
+        if quote:
+            return quote
+    colloquial=2 if witness.get('previous_assessment') else witness.get('option_outcomes',0)>=10
+    return history_clause(text,initial_plan='observer_states' in witness,cited_history=witness.get('teaching_integrity'),
+                          colloquial=3 if witness.get('option_outcomes',0)>=14 else colloquial)
+
+
+def _prior_excerpts(text,witness):
+    excerpt=_past_excerpt(text,witness)
+    if witness.get('option_outcomes',0)<17:
+        return [excerpt] if excerpt else []
+    spans=[]
+    remaining=text
+    while excerpt and excerpt in remaining:
+        start=remaining.index(excerpt)
+        spans.append((start,excerpt))
+        remaining=remaining[:start]+'。'*len(excerpt)+remaining[start+len(excerpt):]
+        excerpt=_past_excerpt(remaining,witness)
+    return [quote for _,quote in sorted(spans)]
+
+
 def _pair_evidence(packet,line_id,source_id,available=None):
     line = packet['lines'][line_id]
     selected = (packet['evidence'][source_id] if source_id in packet['evidence'] else packet['lines'][source_id]['text'])
@@ -143,21 +169,45 @@ def _pair_evidence(packet,line_id,source_id,available=None):
     path = line['field']
     if packet.get('observation_texts') and path=='$.observed_actions':
         return {'本窗口的原始观察':packet['observation_texts']}
+    if packet.get('hindsight_timeline') is not None:
+        return {'暂停时封存的建议':packet['evidence']['sealed_advice'],
+                '暂停之后的观察（按时刻）':packet['hindsight_timeline'],
+                '观察的覆盖范围':packet['evidence']['coverage'],
+                '本次选中对照的内容':selected}
     witness = packet.get('witness')
     if witness:
         text = line['text']
         support = line.get('support',{})
         observed_text=text
+        subjects=''
         if 'observer_states' in witness and path=='$.continuation.reason':
-            quoted_plan=history_clause(text,initial_plan=True,cited_history=witness.get('teaching_integrity'))
-            if quoted_plan and source_id!='previous_plan' and not source_id.startswith('previous.'):
-                observed_text=text.replace(quoted_plan,'',1)
-        facts = observations(witness,observed_text,support.get('actor'))
+            if source_id!='previous_plan' and not source_id.startswith('previous.'):
+                for quoted_plan in _prior_excerpts(text,witness):
+                    observed_text=observed_text.replace(quoted_plan,'',1)
+                    if witness.get('option_outcomes',0)>=12:
+                        from .review_observations import current_subjects
+                        subjects=subjects or current_subjects(witness,text,quoted_plan)
+        facts = observations(witness,observed_text+' '+subjects if subjects else observed_text,support.get('actor'))
+        if witness.get('option_outcomes',0)>=12:
+            from .review_observations import relevant_counts
+            facts.update(relevant_counts(witness,observed_text))
+            control=packet['evidence'].get('scene.control') or {}
+            if (re.search('灰屏|操作|存活|生命状态|死亡',observed_text)
+                    and control.get('state')=='unknown' and control.get('last_self_life') is None):
+                facts['本人的存活和可操作状态']='本停没有本人生命状态采样，能否立即操作未知。'
+        if witness.get('option_outcomes',0)>=15:
+            from .review_observations import previous_visibility_for_change
+            facts.update(previous_visibility_for_change(witness,observed_text))
+        base=witness.get('command_to_own_base')
+        if base and re.search('基地|门牙塔|泉水',observed_text):
+            facts['本方基地的地图参照']=f"本方两座门牙塔的静态中心在该指令起点的{base['from_start']}侧。终点到中心的距离减去起点到中心的距离为{base['endpoint_distance_change']:g}码。"
         if witness.get('lane_matchup') and re.search('下路|双人路|对线|对位',observed_text):
             roles=witness['lane_matchup']
             facts['阵容中的下路对位']=f"己方{roles['support']}配{roles['carry']}，敌方{roles['enemy_carry']}配{roles['enemy_support']}。这是阵容分工。"
             facts['本次暂停的比赛秒数']=witness['at']
-        if path=='$.continuation.reason' and witness.get('authored_plans'):
+        current_measurement=('sampled_orders' in witness and source_id!='previous_plan' and not source_id.startswith('previous.')
+                             and re.search('采样|样点|实际|命令|指令|终点|距离|间距|可见',observed_text))
+        if path=='$.continuation.reason' and witness.get('authored_plans') and not current_measurement:
             for label,plan in witness['authored_plans'].items():
                 if plan:
                     facts[label+'原文（用来核对主讲给过什么建议）']=plan
@@ -179,7 +229,9 @@ def _pair_evidence(packet,line_id,source_id,available=None):
                         t<=v.get('available_at_seconds',t)<=witness['at']):
                     facts['本人发出的信号 '+fid]=f"{t:.2f} 秒本人发出「{PING_TYPES[v['kind']]}」。收到、响应和到场均需另外观察。"
         if source_id=='previous_plan' or source_id.startswith('previous.'):
-            historical=history_clause(text,initial_plan='observer_states' in witness,cited_history=witness.get('teaching_integrity'))
+            historical=_past_excerpt(text,witness)
+            if historical and witness.get('previous_assessment'):
+                return {**witness['previous_assessment'],'核对范围':'这是上一停的主讲理由和当时本队可见情况；玩家接下来实际做了什么需要另外的行动记录。'}
             if historical and witness.get('previous_action'):
                 return {'上停封存第一步':witness['previous_action'],'核对范围':'只核对句子中回顾上一停首选的部分。'}
         if source_id in ('scene.relative_positions','scene.last_movement_command',
@@ -319,7 +371,7 @@ def _inspect(model, packet, available, labels, instructions=REVIEW):
             proposed = required + list(checks.values())
             if 'previous_plan' in packet['evidence']:
                 for line_id,entry in packet['lines'].items():
-                    if entry['field']=='$.continuation.reason' and history_clause(entry['text'],initial_plan='observer_states' in (packet.get('witness') or {}),cited_history=(packet.get('witness') or {}).get('teaching_integrity')):
+                    if entry['field']=='$.continuation.reason' and _past_excerpt(entry['text'],packet.get('witness') or {}):
                         proposed.append(dict(line=line_id,source='previous_plan',comparison='与上一停封存的第一步对照。'))
             other = reply.get('issues',[])
             if not isinstance(other,list) or reply.get('verdict') not in ('pass','reject','uncertain'):
@@ -338,8 +390,8 @@ def _inspect(model, packet, available, labels, instructions=REVIEW):
                         source_id not in packet['evidence'] and source_id not in packet['lines']):
                     raise ValueError('独审原句或证据编号无效。')
                 entry=packet['lines'][line_id]
-                historical=(history_clause(entry['text'],initial_plan='observer_states' in (packet.get('witness') or {}),cited_history=(packet.get('witness') or {}).get('teaching_integrity'))
-                            if entry['field']=='$.continuation.reason' else None)
+                historical=(_prior_excerpts(entry['text'],packet.get('witness') or {})
+                            if entry['field']=='$.continuation.reason' else [])
                 keep_history=('observer_states' in (packet.get('witness') or {}) and historical and source_id=='previous_plan')
                 corrected_source=source_id if keep_history else _current_source(entry,source_id,packet['evidence'])
                 if corrected_source!=source_id:
@@ -354,9 +406,11 @@ def _inspect(model, packet, available, labels, instructions=REVIEW):
                 claim = entry['text']
                 if historical:
                     if source_id=='previous_plan' or source_id.startswith('previous.'):
-                        claim=historical
+                        claim='。'.join(historical)
                     else:
-                        claim=claim.replace(historical,'',1).lstrip('，。；; ')
+                        for excerpt in historical:
+                            claim=claim.replace(excerpt,'',1)
+                        claim=claim.lstrip('，。；; ')
                         if not claim:
                             continue
                 if packet.get('witness') and trigger_field(entry['field']):
@@ -394,14 +448,23 @@ def _inspect(model, packet, available, labels, instructions=REVIEW):
                         witness=packet.get('witness')
                         control=packet['evidence'].get('scene.control')
                         from .claim_witness import observable_team_trigger, witnessed_player_instruction
-                        from .skill_availability import unknown_skill_subject
+                        from .skill_availability import unknown_skill_subject, waits_for_own_ready_icon
                         from .position_observations import future_stop_cue, measured_role_spacing, observed_stop_instruction
                         subject=unknown_skill_subject(witness,entry['text'],part['quote']) if witness else None
                         instruction = witnessed_player_instruction(witness,entry,part,control) if witness else None
                         from .teaching_phase import asks_for_visible_check, cited_plan, observed_fallback
                         from .observable_claims import sight_condition, verified_observation
                         from .claim_witness import verified_sent_record
-                        if witness and verified_sent_record(witness,part['quote']):
+                        from .endpoint_range import checked_forecast_sentence
+                        sourced=packet.get('sourced_hindsight',{})
+                        allowed_lines=([sourced.get('tradeoff')] if entry['field']=='$.tradeoff' else
+                                       [sourced.get('lesson')] if entry['field']=='$.lesson' else
+                                       [sourced.get(key) for key in ('camera','intent','ack','spells')] if entry['field'].startswith('$.unknowns[') else [])
+                        if sourced and entry['text'] in allowed_lines:
+                            scope_ruling='已根据该停封存的取舍、所选短窗原记录和可观测类型逐字重建这句教学说明。'
+                        elif witness and waits_for_own_ready_icon(witness,entry,part['quote']):
+                            scope_ruling='这是等本人技能栏确认就绪后才考虑先手的条件。两种冷却状态下都能先保留技能。'
+                        elif witness and verified_sent_record(witness,part['quote']):
                             scope_ruling='已核对这位玩家发出信号的类型和比赛时刻。'
                         elif witness and observed_fallback(witness,entry['field'],part['quote']):
                             scope_ruling='这条退路以自己能否操作、下一眼能否看见指定英雄为条件。队友此前可见不保证下一刻仍可见。'
@@ -413,14 +476,23 @@ def _inspect(model, packet, available, labels, instructions=REVIEW):
                             scope_ruling='这个前提要求实际看见拦路者在别处，暂停时的隐身或未出现均不能满足它。'
                         elif witness and verified_observation(witness,entry,part['quote']):
                             scope_ruling='这句给玩家的位置或视野记录已按同一阵营、英雄和采样时刻独立复算。'
+                        elif witness and checked_forecast_sentence(witness,part['quote']):
+                            scope_ruling='已核对采样对象、终点间距的静止前提，以及本局对应的版本资料。'
                         elif witness and witness.get('authored_plans') and asks_for_visible_check(entry['field'],part['quote'],next_observation=witness.get('next_observation',False)):
                             scope_ruling='原句请玩家下一眼在画面确认这个问题，所问位置仍留待观察。'
                         elif witness and cited_plan(witness.get('authored_plans'),entry['field'],part['quote']):
                             scope_ruling='这段是给玩家的建议原话，已经逐字对照相应停点的方案。'
+                        elif (witness and witness.get('option_outcomes',0)>=12 and entry['field']=='$.continuation.reason'
+                              and _past_excerpt(part['quote'],witness)==part['quote'] and part['quote'].startswith('上停主讲当时写的是「')
+                              and source_id=='previous_plan'):
+                            scope_ruling='已逐字核对上一停主讲留下的理由，所引内容仅代表当时的判断。'
                         elif subject:
                             scope_ruling=f'本帧已逐项核对{subject}的动态技能观测，这里确实无法确定相应技能是否就绪。'
                         elif instruction:
                             scope_ruling=instruction
+                        elif (witness and witness.get('switch_options') and not (control or {}).get('check_before_moving')
+                              and observable_option_switch(witness,part['quote'])):
+                            scope_ruling='原句给出本题已有的备选走法；所列动作均可在之后从本队画面核对，当前尚未出现也保留这条备选。'
                         elif witness and measured_role_spacing(witness,entry,part):
                             scope_ruling='原句中的英雄、坐标、两次采样和两点间距，与本队当时的记录逐项相符。'
                         elif witness and observed_stop_instruction(witness,entry['field'],part['quote'],(entry.get('support') or {}).get('actor')):
@@ -500,6 +572,16 @@ def qualified_controls(controls,policy):
 def _lines(answer):
     return {f'L{i}':dict(field=key,text=value) for i,(key,value) in enumerate(_coaching_lines(answer),1)
             if value.strip() and (re.search(r'[\u3400-\u9fff]',value) or ' ' in value)}
+
+
+def erased_teacher_branches(answer,trace):
+    original=next((e['response']['answer'] for e in trace if e.get('event')=='model_response'
+                   and isinstance(e.get('response',{}).get('answer'),dict)),None)
+    if not original or original==answer:
+        return {}
+    initial={row['field']:row['text'] for row in _lines(original).values()}
+    return {r['field']:'主讲原来的换手条件被改成了当下没有触发。请保留下一眼看到什么时切换到哪条走法。'
+            for r in _lines(answer).values() if lost_option_switch(initial.get(r['field']),r['text'])}
 
 
 def verdict(reply, packet):
@@ -772,7 +854,7 @@ def _revision(answer, targets, reply):
     return dict(answer_sha256=digest(answer),edits=edits)
 
 
-def _hindsight_packet(source,draft,*,window_roles):
+def _hindsight_packet(source,draft,*,window_roles,timed_window=False,sourced_repairs=False,player_triggers=False,verified_limits=False):
     # The live reviewer reads canonical JSON. Python key insertion order must not change line identities on replay.
     draft=json.loads(canonical(draft))
     source=json.loads(canonical(source))
@@ -784,12 +866,29 @@ def _hindsight_packet(source,draft,*,window_roles):
         for entry in packet['lines'].values():
             if entry['field']=='$.lesson':
                 entry['teaching_context']=dict(phase='next_match',meaning='这是教给玩家下次的观察和选择。另查其中声称本次实际发生的事。')
+    if timed_window:
+        packet['hindsight_timeline']=[row['observation'] for row in sorted(source['observed'].values(),
+                                     key=lambda row:row.get('seconds_after_pause',0)) if row.get('observation')]
+        for entry in packet['lines'].values():
+            if entry['field']=='$.tradeoff':
+                entry['teaching_context']=dict(phase='comparison',meaning='“事前”描述暂停时的已知或方案假设。“这次观测”描述随后不同秒数的样本。后面敌方现身本来可以改变选择，不能倒推暂停时看得见。实战结果还须有同一主体和时刻的证据。')
+            elif entry['field']=='$.lesson':
+                entry['teaching_context']=dict(phase='next_match',meaning='给玩家下次使用的条件句，触发条件与后续动作应一起读。不同秒数、不同英雄的样本不能互相否决。若原话声称本次实际发生，则逐项查证。')
+            elif entry['field'].startswith('$.unknowns['):
+                entry['teaching_context']=dict(phase='unknown',meaning='这里说明本窗口尚缺哪些证据。检查窗口的全部采样，辨别主体、时刻和所问的属性。队伍看见某英雄不能证明本人注意到了。')
+    if sourced_repairs:
+        from .hindsight_teaching import observation_limits,sourced_lines
+        packet['sourced_hindsight']=sourced_lines(source,draft.get('evidence_ids',[]),prefer_tactical=player_triggers)
+        if verified_limits:
+            packet['sourced_hindsight'].update(observation_limits(source))
     return packet
 
 
 def verify_hindsight_checks(source,draft,check):
     record=check['checks']
-    packet=_hindsight_packet(source,draft,window_roles=record.get('window_roles',False))
+    packet=_hindsight_packet(source,draft,window_roles=record.get('window_roles',False),
+                             timed_window=record.get('timed_window',False),sourced_repairs=record.get('sourced_repairs',False),
+                             player_triggers=record.get('player_triggers',False),verified_limits=record.get('verified_limits',False))
     if record.get('input_sha256')!=digest(packet):
         return False
     model=_RecordedReview(record['responses'],check['reviewer'])
@@ -803,9 +902,11 @@ def hindsight_reviewer(model):
         messages = request['messages']
         if len(messages)==2:
             data = json.loads(messages[1]['content'])
-            packet=_hindsight_packet(data['source'],data['draft'],window_roles=True)
+            packet=_hindsight_packet(data['source'],data['draft'],window_roles=True,timed_window=True,
+                                     sourced_repairs=True,player_triggers=True,verified_limits=True)
             issues,raw = _inspect(model,packet,{}, {},messages[0]['content']+' '+REVIEW)
-            review.last_checks = dict(input_sha256=digest(packet),responses=raw,window_roles=True)
+            review.last_checks = dict(input_sha256=digest(packet),responses=raw,window_roles=True,timed_window=True,
+                                      sourced_repairs=True,player_triggers=True,verified_limits=True)
             return dict(accepted=not issues,issues=issues)
         data = json.loads(messages[-1]['content'])
         original = data['previous_draft']
@@ -823,12 +924,39 @@ def hindsight_reviewer(model):
                 raise ValueError('事后复核发现实际记录或所选证据需要重新核实。')
             errors.append(dict(path=label,message=issue))
         targets = _adjustments({},original,errors)
-        packet = dict(fields=targets,evidence=json.loads(messages[1]['content']))
-        reply = _typed_edits(model,packet,targets)
+        source=json.loads(messages[1]['content'])
+        packet = dict(fields=targets,evidence=source)
+        from .hindsight_teaching import observation_limits, replacement, sourced_lines, writing_issues
         from .local_decision_edit import apply_edits
+        lines=sourced_lines(source,original.get('evidence_ids',[]),prefer_tactical=True)
+        lines.update(observation_limits(source))
+        fixed=[]
+        pending={}
+        for key,target in targets.items():
+            path=target['path']
+            original_field={'unknowns':[target['original']]} if path[0]=='unknowns' else {path[0]:target['original']}
+            anchored=replacement(path,target['original'],lines) if path[0]=='unknowns' or writing_issues(original_field) else None
+            if anchored and anchored!=target['original']:
+                fixed.append(dict(id=key,value_json=canonical(anchored),reason='从封存的走法与短窗记录重建给玩家的讲解。'))
+            else:
+                pending[key]=target
+        reply=_typed_edits(model,packet,pending) if pending else {'edits':[]}
+        reply['edits'].extend(fixed)
+        for item in reply['edits']:
+            target=targets[item['id']]
+            text=json.loads(item['value_json'])
+            if not isinstance(text,str):
+                continue
+            path=target['path']
+            probe={'unknowns':[text]} if path[0]=='unknowns' else {path[0]:text}
+            if text==target['original'] or writing_issues(probe):
+                grounded=replacement(path,target['original'],lines)
+                if grounded:
+                    item.update(value_json=canonical(grounded),reason='用当时签收的取舍及本窗口可核对的记录修订该字段。')
         revised = apply_edits(original,_revision(original,targets,reply))
         return {key:revised[key] for key in request['response_schema']['required']}
     review.review_policy = POLICY
+    review.timed_window = True
     review.identity = model.identity
     return review
 
@@ -996,7 +1124,8 @@ def verify_record(directory, bundle, result, audit, policy, serial):
                                position_sources=saved.get('position_sources',False),observer_snapshot=saved.get('observer_snapshot',False),
                                plan_scope=saved.get('plan_scope',False),bounded_observations=saved.get('bounded_observations',False),
                                next_observation=saved.get('next_observation',False),dated_communication=saved.get('dated_communication',False),
-                               teaching_integrity=saved.get('teaching_integrity',False),matchup_sources=saved.get('matchup_sources',False))
+                               teaching_integrity=saved.get('teaching_integrity',False),matchup_sources=saved.get('matchup_sources',False),
+                               option_outcomes=saved.get('option_outcomes',False))
     rebuilt, raw = checker.assess(result)
     if rebuilt!=audit or raw!=saved['verdict'] or model.responses:
         raise ValueError('当时的复核与冻结证据、原句或工具回执不符。')
@@ -1029,7 +1158,7 @@ def verify_history(directory,bundle,result,policy):
 
 
 class AutonomousReview:
-    def __init__(self, bundle, model, directory, *, movement_geometry=True, skill_scope=True, future_action_scope=True, teaching_context=True, communication_scope=True, explicit_unknowns=True, position_sources=True, observer_snapshot=True, plan_scope=True, bounded_observations=2, next_observation=True, dated_communication=True, teaching_integrity=2, matchup_sources=True):
+    def __init__(self, bundle, model, directory, *, movement_geometry=True, skill_scope=True, future_action_scope=True, teaching_context=True, communication_scope=True, explicit_unknowns=True, position_sources=True, observer_snapshot=True, plan_scope=True, bounded_observations=2, next_observation=True, dated_communication=True, teaching_integrity=2, matchup_sources=True, option_outcomes=20):
         self.movement_geometry=movement_geometry
         self.skill_scope=skill_scope
         self.future_action_scope=future_action_scope
@@ -1044,8 +1173,10 @@ class AutonomousReview:
         self.dated_communication=dated_communication
         self.teaching_integrity=teaching_integrity
         self.matchup_sources=matchup_sources
+        self.option_outcomes=option_outcomes
         self.bundle = bundle
         self.model = model
+        self.editor_model = model
         self.directory = directory
         self.review_count = self.edit_count = 0
 
@@ -1067,7 +1198,32 @@ class AutonomousReview:
             support=_line_support(answer,entry['field'])
             if support['ids']:
                 entry['support']=support
-        packet['witness']=freeze(frame,decision_grounding(frame),movement_geometry=self.movement_geometry,skill_scope=self.skill_scope)
+        grounding=decision_grounding(frame)
+        packet['witness']=freeze(frame,grounding,movement_geometry=self.movement_geometry,skill_scope=self.skill_scope)
+        if self.option_outcomes>=18:
+            from .endpoint_range import range_witness
+            packet['witness']['endpoint_ranges']=range_witness(self.bundle,grounding)
+        if self.option_outcomes>=20:
+            packet['witness']['command_to_own_base']=grounding.get('relative_positions',{}).get('command_to_own_base')
+        if self.option_outcomes:
+            packet['witness']['option_outcomes']=self.option_outcomes
+        if self.option_outcomes>=9:
+            packet['witness']['switch_options']=[o['id'] for o in answer.get('options',[])]
+        if self.option_outcomes>=11:
+            from .teaching_phase import previous_assessment
+            packet['witness']['previous_assessment']=previous_assessment(frame)
+        if self.option_outcomes>=12:
+            from .review_observations import allied_counts_at_pause
+            packet['witness']['allied_counts']=allied_counts_at_pause(frame)
+        if self.option_outcomes>=16:
+            from .teaching_phase import previous_team_visibility
+            packet['witness']['previous_team_visibility']=previous_team_visibility(frame)
+        if self.option_outcomes>=3:
+            from .position_observations import allied_wave_positions
+            packet['witness']['allied_wave_positions']=allied_wave_positions(frame,packet['witness'])
+        if self.option_outcomes>=4:
+            from .position_observations import sampled_orders
+            packet['witness']['sampled_orders']=sampled_orders(frame,include_stops=self.option_outcomes>=8)
         if self.matchup_sources:
             from .teaching_phase import lane_matchup
             packet['witness']['lane_matchup']=lane_matchup(frame,packet['witness'])
@@ -1100,15 +1256,33 @@ class AutonomousReview:
         if self.teaching_context:
             from .teaching_phase import review_context
             for entry in packet['lines'].values():
-                context=review_context(entry['field'],team_plan=self.teaching_integrity==2)
+                context=review_context(entry['field'],team_plan=self.teaching_integrity==2,option_outcomes=self.option_outcomes)
                 if context:
                     entry['teaching_context']=context
         if self.movement_geometry:
             packet['witness']['spell_ranges']=constant_spell_ranges(self.bundle)
         identity = self.model.identity()
         issues = inventory_contradictions(self.bundle,answer)
+        if self.option_outcomes>=13:
+            from .roster_language import roster_findings
+            issues.extend(f'{field} 原句需订正。{message}' for field,message in roster_findings(frame,packet['lines']).items())
+        if self.option_outcomes>=14:
+            from .review_observations import stale_position_wording
+            issues.extend(f"{entry['field']} 原句需订正。旧位置采样不能证明该英雄一直停在那里或没有做出新动作。"
+                          for entry in packet['lines'].values() if stale_position_wording(packet['witness'],entry['text'])!=entry['text'])
+        if self.option_outcomes>=7:
+            from .teaching_phase import action_language_findings
+            issues.extend(f'{field} 原句需订正。{reason}' for field,reason in action_language_findings(packet['lines']).items())
+        if self.option_outcomes>=9:
+            issues.extend(f'{field} 原句需订正。{why}' for field,why in erased_teacher_branches(answer,result['trace']).items())
         fixes=mechanical_edits(packet['witness'],packet['lines'])
         fixes.update(action_alignment_fix(packet['witness'],answer))
+        if self.option_outcomes>=18:
+            from .endpoint_range import forecast_edits
+            fixes.update(forecast_edits(packet['witness'],packet['lines']))
+        if self.option_outcomes>=20:
+            from .base_approach import retire_direction_claims
+            fixes.update(retire_direction_claims(packet['witness'],packet['lines']))
         for field,fix in fixes.items():
             issues.append(f"{field} 原句需订正。{fix['reason']}")
         raw = None
@@ -1128,7 +1302,7 @@ class AutonomousReview:
         audit,raw = self.assess(result)
         self.review_count += 1
         self._save('decision-audit',self.review_count,dict(verdict=raw,audit=audit,movement_geometry=self.movement_geometry,skill_scope=self.skill_scope,
-                        future_action_scope=self.future_action_scope,teaching_context=self.teaching_context,communication_scope=self.communication_scope,explicit_unknowns=self.explicit_unknowns,position_sources=self.position_sources,observer_snapshot=self.observer_snapshot,plan_scope=self.plan_scope,bounded_observations=self.bounded_observations,next_observation=self.next_observation,dated_communication=self.dated_communication,teaching_integrity=self.teaching_integrity,matchup_sources=self.matchup_sources))
+                        future_action_scope=self.future_action_scope,teaching_context=self.teaching_context,communication_scope=self.communication_scope,explicit_unknowns=self.explicit_unknowns,position_sources=self.position_sources,observer_snapshot=self.observer_snapshot,plan_scope=self.plan_scope,bounded_observations=self.bounded_observations,next_observation=self.next_observation,dated_communication=self.dated_communication,teaching_integrity=self.teaching_integrity,matchup_sources=self.matchup_sources,option_outcomes=self.option_outcomes))
         return audit
 
     def edit(self, frame, answer, errors, trace):
@@ -1147,7 +1321,27 @@ class AutonomousReview:
 
     def _edit_fields(self, frame, answer, targets, packet):
         pending, proposed = {}, []
-        witness = freeze(frame,decision_grounding(frame))
+        grounding=decision_grounding(frame)
+        witness = freeze(frame,grounding)
+        if self.option_outcomes>=18:
+            from .endpoint_range import range_witness
+            witness['endpoint_ranges']=range_witness(self.bundle,grounding)
+        if self.option_outcomes>=20:
+            witness['command_to_own_base']=grounding.get('relative_positions',{}).get('command_to_own_base')
+        if self.option_outcomes:
+            witness['option_outcomes']=self.option_outcomes
+        if self.option_outcomes>=11:
+            from .teaching_phase import previous_assessment
+            witness['previous_assessment']=previous_assessment(frame)
+        if self.option_outcomes>=16:
+            from .teaching_phase import previous_team_visibility
+            witness['previous_team_visibility']=previous_team_visibility(frame)
+        if self.option_outcomes>=3:
+            from .position_observations import allied_wave_positions
+            witness['allied_wave_positions']=allied_wave_positions(frame,witness)
+        if self.option_outcomes>=4:
+            from .position_observations import sampled_orders
+            witness['sampled_orders']=sampled_orders(frame,include_stops=self.option_outcomes>=8)
         if self.matchup_sources:
             from .teaching_phase import lane_matchup
             witness['lane_matchup']=lane_matchup(frame,witness)
@@ -1176,11 +1370,62 @@ class AutonomousReview:
             entry['support']=_line_support(answer,entry['field'])
         fixes=mechanical_edits(witness,lines)
         fixes.update(action_alignment_fix(witness,answer))
+        if self.option_outcomes>=18:
+            from .endpoint_range import forecast_edits
+            fixes.update(forecast_edits(witness,lines))
+        if self.option_outcomes>=20:
+            from .base_approach import retire_direction_claims
+            fixes.update(retire_direction_claims(witness,lines))
         for key,target in targets.items():
             path = target['path']
             original = target['original']
             reasons = target['issues']
             field='$'+''.join(f'[{i}]' if isinstance(i,int) else '.'+i for i in path)
+            if self.option_outcomes>=12 and isinstance(original,str):
+                from .review_observations import cite_prior_assessment, clarify_goal_direction, name_current_visibility, observable_lane_check
+                disputes=_quoted_disputes(target) or {original:reasons}
+                changes=[]
+                for excerpt,explanations in disputes.items():
+                    revised=clarify_goal_direction(witness.get('route'),excerpt) if any('方向' in r or '首段' in r for r in explanations) else excerpt
+                    if self.option_outcomes>=14:
+                        from .review_observations import make_trigger_explicit,stale_position_wording
+                        revised=stale_position_wording(witness,revised)
+                        revised=make_trigger_explicit(witness,field,revised)
+                    if trigger_field(field):
+                        revised=observable_lane_check(witness,revised)
+                    if field=='$.continuation.reason':
+                        historical=_past_excerpt(original,witness)
+                        revised=name_current_visibility(witness,original,historical,revised)
+                        if historical and historical in revised:
+                            revised=cite_prior_assessment(witness,revised,historical)
+                        if self.option_outcomes>=16 and revised==excerpt:
+                            from .review_observations import measured_group_contact
+                            from .teaching_phase import ground_plan_intent
+                            revised=measured_group_contact(witness,excerpt)
+                            if revised==excerpt and excerpt!=original:
+                                revised=ground_plan_intent(witness,field,excerpt) or excerpt
+                    if revised!=excerpt and original.count(excerpt)==1:
+                        changes.append((original.index(excerpt),len(excerpt),revised))
+                if changes:
+                    corrected=original
+                    for begin,length,revised in sorted(changes,reverse=True):
+                        corrected=corrected[:begin]+revised+corrected[begin+length:]
+                    proposed.append(dict(id=key,value_json=canonical(corrected),
+                                         reason='仅订正被退回的句子，点明本队当前观测、上停原话或实际指令终点。'))
+                    continue
+            if isinstance(original,str) and any('不能证明搭档能立即接这一手' in r for r in reasons):
+                from .lane_follow import clarify_partner_target
+                corrected=clarify_partner_target(frame,original)
+                if corrected!=original:
+                    proposed.append(dict(id=key,value_json=canonical(corrected),reason='保留原先手条件，并请玩家看到搭档也能打到同一个对手才交技能。'))
+                    continue
+            if (self.option_outcomes>=8 and isinstance(original,str) and
+                    any('起点与终点重合' in r or '命令位移是重合' in r for r in reasons)):
+                from .position_observations import correct_reported_order
+                corrected=correct_reported_order(witness['sampled_orders'],original)
+                if corrected!=original:
+                    proposed.append(dict(id=key,value_json=canonical(corrected),reason='保留主讲劝玩家不要深入的建议，按实际指令去掉没有依据的原方向。'))
+                    continue
             prose=_authored_prose(target)
             if prose is not None:
                 proposed.append(dict(id=key,value_json=canonical(prose),reason='把主讲逐行写出的原话放回该段正文，按顺序保留全部文字。'))
@@ -1244,7 +1489,7 @@ class AutonomousReview:
                                          reason='用实际封存的上停和本停建议核对站位意图，保留其余局面分析。'))
                     continue
             if path==['continuation','reason'] and any('依据 previous_plan' in r or '依据 previous.' in r for r in reasons):
-                historical=history_clause(original,initial_plan=self.observer_snapshot,cited_history=self.teaching_integrity)
+                historical=_past_excerpt(original,witness)
                 prior=witness.get('previous_action')
                 if historical and prior and not historical.startswith('上一停封存的第一步'):
                     new=original.replace(historical,'上一停封存的第一步是“'+prior.rstrip('。')+'”',1)
@@ -1372,9 +1617,15 @@ class AutonomousReview:
                     source=dict(known=observations(witness,quote,scope.get('actor')),conditions=scope.get('conditions',[]),
                                 cited=packet['evidence']['被退回字段的原始依据'].get(key,{}))
                     try:
-                        fragment=_typed_edits(self.model,dict(evidence={key:source}),{key:one},frame)['edits'][0]
+                        fragment=_typed_edits(self.editor_model,dict(evidence={key:source}),{key:one},frame)['edits'][0]
                         from .claim_witness import clean_player_field
                         revised=clean_player_field(witness,json.loads(fragment['value_json']))
+                        if self.option_outcomes>=7:
+                            from .teaching_phase import action_language_issue
+                            if action_language_issue(revised):
+                                revised=quote
+                        if self.option_outcomes>=9 and lost_option_switch(quote,revised):
+                            revised=quote
                         if not revised.strip() or _changes_plan_to_event(quote,revised,protect_conditions=True):
                             revised=quote
                     except (ValueError,TypeError):
@@ -1397,9 +1648,12 @@ class AutonomousReview:
                 for key,t in pending.items():
                     field='$'+''.join(f'[{i}]' if isinstance(i,int) else '.'+i for i in t['path'])
                     scope=by_field[field].get('support',{})
-                    facts=observations(witness,t['original'],scope.get('actor'))
-                    prior=history_clause(t['original'],initial_plan=self.observer_snapshot,cited_history=self.teaching_integrity)
-                    if prior and witness['previous_action']:
+                    excerpt=(_rejected_quote(t) or t['original']) if self.option_outcomes>=4 else t['original']
+                    facts=observations(witness,excerpt,scope.get('actor'))
+                    prior=_past_excerpt(excerpt,witness)
+                    if prior and witness.get('previous_assessment'):
+                        facts=dict(witness['previous_assessment'])
+                    elif prior and witness['previous_action']:
                         facts['仅供核对上停的原话']=witness['previous_action']
                     scoped[key]=dict(known=facts,conditions=scope.get('conditions',[]),
                                      cited=packet['evidence']['被退回字段的原始依据'].get(key,{}))
@@ -1410,7 +1664,7 @@ class AutonomousReview:
             feedback = {}
             for attempt in range(2):
                 try:
-                    reply = _typed_edits(self.model,{**packet,**feedback,'editing_scope':
+                    reply = _typed_edits(self.editor_model,{**packet,**feedback,'editing_scope':
                         '只修给出的原句。其他原话由程序接回，请直接对玩家讲，不要评论修订过程。'},for_model,frame)
                     from .claim_witness import clean_player_field
                     for edit in reply['edits']:
@@ -1421,6 +1675,13 @@ class AutonomousReview:
                             raise ValueError('保留给玩家的退路，现在没触发也不能把它改成继续推进。')
                         if isinstance(new,str) and isinstance(pending[key]['original'],str):
                             new=clean_player_field(witness,new)
+                            if self.option_outcomes>=7:
+                                from .teaching_phase import action_language_issue
+                                issue=action_language_issue(new)
+                                if issue:
+                                    raise ValueError(issue)
+                            if self.option_outcomes>=9 and lost_option_switch(for_model[key]['original'],new):
+                                raise ValueError('保留主讲给出的触发信号和要切换的走法。')
                             if _changes_plan_to_event(for_model[key]['original'],new,protect_conditions=self.teaching_integrity):
                                 raise ValueError('修订把下一步建议改成了已经执行、没有执行或技能就绪的断言。请保留原来的行动语气。')
                             if key in quotes:

@@ -60,12 +60,15 @@ def _review_with_sources(client, request, usage):
 
 def review_generator(directory, args, *, api_client=None, local_model=None):
     if args.backend == 'api':
-        if api_client is None:
+        existing_only=getattr(args,'existing_drafts_only',False)
+        if api_client is None and not existing_only:
             from .model_api import ModelAPI
             api_client = ModelAPI.from_env(model=args.model, timeout=args.timeout)
         last = max((int(p.stem.split('-')[-1]) for p in directory.glob('usage-[0-9]*.json')),default=0)
         attempts = count(last+1)
         def api_review(request):
+            if existing_only:
+                raise ValueError('本机复核需要之前保存的事后讲评原稿。')
             attempt = next(attempts)
             usage = []
             try:
@@ -329,8 +332,11 @@ def historical_cast_errors(draft, observations):
 
 def _review_hindsight_draft(generate, request, directory):
     """Only publish a cloud lesson after another pass ties all historical claims to this window."""
+    from .hindsight_teaching import writing_issues
     issues = []
     base = request['messages']
+    restricted = getattr(generate,'local_card_review',False)
+    reviewer = getattr(generate,'local_judge',None) if restricted else generate
     prior = max((int(p.stem.split('-')[-1]) for p in directory.glob('execution-audit-[0-9]*.json')),default=0)
     if prior:
         previous = json.loads((directory/f'execution-audit-{prior:02}.json').read_bytes())
@@ -339,10 +345,12 @@ def _review_hindsight_draft(generate, request, directory):
             if digest(draft)!=previous['draft_sha256']:
                 raise ValueError('recorded hindsight draft changed')
             if previous['accepted']:
-                return draft
-            issues = previous['issues']
-    restricted = getattr(generate,'local_card_review',False)
-    reviewer = getattr(generate,'local_judge',None) if restricted else generate
+                issues=writing_issues(draft) if getattr(reviewer,'timed_window',False) else []
+                if not issues:
+                    return draft
+            elif (not getattr(reviewer,'timed_window',False) or
+                    (previous.get('checks') or {}).get('timed_window')):
+                issues = previous['issues']
     candidate_path=directory/'execution-candidate.json'
     for attempt in range(1,4):
         if restricted and issues and reviewer is None:
@@ -388,6 +396,8 @@ def _review_hindsight_draft(generate, request, directory):
                 or reviewed['accepted']!= (not reviewed['issues'])):
             raise ValueError('invalid cloud hindsight review')
         cast_issues = historical_cast_errors(draft, observations)
+        if getattr(reviewer,'timed_window',False):
+            cast_issues.extend(writing_issues(draft))
         if cast_issues:
             reviewed = dict(accepted=False, issues=[*reviewed['issues'], *cast_issues])
         atomic_json(directory/f'execution-audit-{prior+attempt:02}.json', dict(request_sha256=digest(request),
@@ -403,6 +413,9 @@ def _review_hindsight_draft(generate, request, directory):
 
 def has_matching_hindsight_audit(folder, evidence, reply, *, policy=None):
     """Recreate the anonymous draft digest to tie an independent review to the published lesson."""
+    from .hindsight_teaching import writing_issues
+    if policy and writing_issues(reply):
+        return False
     lookup = {local:str(n) for n,local in enumerate(_short_execution(evidence)['actual'],1)}
     anonymous = {k:v for k,v in reply.items() if k not in ('frame_id','answer_sha256')}
     if any(ref not in lookup for ref in reply['evidence_ids']):
@@ -498,6 +511,15 @@ def finish_execution_review(output, index, args, generator_factory=None, *, ping
     manifest = read(output/'manifest.json')
     if not manifest['steps'] or any(s['status'] != 'completed' for s in manifest['steps']):
         raise ValueError('all decisions must be sealed before execution review')
+    if manifest.get('job_sha256') and (len(manifest['steps'])!=manifest.get('planned_stops') or any(
+            not (output/f'{i:02}'/'sealed-step.json').is_file() or read(output/f'{i:02}'/'sealed-step.json')!=step
+            for i,step in enumerate(manifest['steps'],1))):
+        raise ValueError('本局还有未封存的停点，不能读取之后的行动。')
+    if manifest.get('job_sha256'):
+        from .review_job import first_teaching_issue
+        issue=first_teaching_issue(output)
+        if issue:
+            raise ValueError(f'第 {issue[0]} 停的事前建议须先重新签收，事后数据尚未打开。')
     source = manifest['steps'][0]['source_sha256']
     if source != index.source or any(s['source_sha256'] != source for s in manifest['steps']):
         raise ValueError('mixed execution review sources')
@@ -589,15 +611,31 @@ def finish_execution_review(output, index, args, generator_factory=None, *, ping
                 atomic_json(receipt_path, archived)
                 atomic_json(directory/'execution-reuse.json', dict(request_sha256=digest(request),
                             answer_sha256=digest(archived_reply), source_course=previous.parent.name, model_calls=0))
+        reassess=False
         if receipt_path.exists():
             receipt = read(receipt_path)
             reply = receipt['answer']
             if (receipt['request_sha256'] != digest(request) or receipt['evidence_sha256'] != digest(actual)
                     or receipt['answer_sha256'] != digest(reply)):
                 raise ValueError('retrospective receipt does not match this request')
+            from .hindsight_teaching import writing_issues
+            if local_model is not None and writing_issues(reply):
+                if (output/'execution-course.json').exists():
+                    raise ValueError('已发布讲义需另建修订，同时保留原课。')
+                if (reply_path.exists() and read(reply_path)!=reply or
+                        not has_matching_hindsight_audit(directory,actual,reply)):
+                    raise ValueError('待修订的讲评与原签收记录不符。')
+                previous=directory/'execution-superseded'/(digest(reply)+'.json')
+                previous.parent.mkdir(exist_ok=True)
+                if previous.is_file():
+                    if read(previous)!=receipt:
+                        raise ValueError('待修订的原讲评归档不一致。')
+                else:
+                    atomic_json(previous,receipt)
+                reassess=True
         elif reply_path.exists():
             raise ValueError('existing execution answer has no matching request receipt')
-        else:
+        if not receipt_path.exists() or reassess:
             reply = _review_hindsight_draft(generate,request,directory) if lookup is not None else generate(request)
             if lookup is not None:
                 if (not isinstance(reply,dict) or set(reply)!=set(request['response_schema']['required'])|{'observed_actions'}
@@ -615,15 +653,25 @@ def finish_execution_review(output, index, args, generator_factory=None, *, ping
                 or any(fid not in shown['actual'] for fid in reply['evidence_ids'])
                 or (actual['actual'] and not reply['evidence_ids'])):
             raise ValueError('invalid execution review response')
-        if not receipt_path.exists():
+        if not receipt_path.exists() or reassess:
             source_note = dict(observation_method='local_selected_evidence',commentary_method='model_evidence_review') if lookup is not None else {}
-            atomic_json(receipt_path,dict(schema='sealed-execution-review/v1', **source_note, method=(
+            from .review_job import snapshot
+            publish_receipt=snapshot if reassess else atomic_json
+            publish_receipt(receipt_path,dict(schema='sealed-execution-review/v1', **source_note, method=(
                         'local_observations' if generate is observed_review else getattr(args,'backend','external_generator')),
                         request_sha256=digest(request),
                         evidence_sha256=digest(actual),answer_sha256=digest(reply),answer=reply))
         if reply_path.exists():
             if read(reply_path) != reply:
-                raise ValueError('retrospective answer differs from its receipt')
+                previous_reply=read(reply_path)
+                previous=directory/'execution-superseded'/(digest(previous_reply)+'.json')
+                archived=read(previous) if previous.is_file() else {}
+                if ((output/'execution-course.json').exists() or archived.get('answer')!=previous_reply
+                        or archived.get('answer_sha256')!=digest(previous_reply) or archived.get('request_sha256')!=digest(request)
+                        or archived.get('evidence_sha256')!=digest(actual)):
+                    raise ValueError('retrospective answer differs from its receipt')
+                from .review_job import snapshot
+                snapshot(reply_path,reply)
         else:
             atomic_json(reply_path,reply)
         seconds = step['at_seconds']

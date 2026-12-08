@@ -461,6 +461,56 @@ def test_hindsight_receipt_replays_after_json_key_reordering_and_detects_changed
         verify_hindsight_checks(source,draft,changed)
 
 
+def test_hindsight_reviewer_sees_both_opponents_in_time_order_and_knows_when_the_advice_applied():
+    from lol_coach.autonomous_review import _hindsight_packet, _pair_evidence
+    source=dict(sealed_advice={'first_step':'塔姆未见，先等女警。'},coverage='仅取样点',observed={
+        '1':dict(seconds_after_pause=25.4,observation='大嘴距本人约 495 码。'),
+        '2':dict(seconds_after_pause=0.1,observation='塔姆距本人约 1194 码。')})
+    draft=dict(tradeoff='事前塔姆未见，后来才看到他。',lesson='如果下次对手进五百码，就先拉开。',
+               unknowns=['女警有没有看见，未知。'])
+    packet=_hindsight_packet(source,draft,window_roles=True,timed_window=True)
+    by_field={row['field']:key for key,row in packet['lines'].items()}
+    for field,phase in [('$.tradeoff','comparison'),('$.lesson','next_match'),('$.unknowns[0]','unknown')]:
+        key=by_field[field]
+        assert packet['lines'][key]['teaching_context']['phase']==phase
+        evidence=_pair_evidence(packet,key,'2')
+        assert evidence['暂停时封存的建议']==source['sealed_advice']
+        assert evidence['暂停之后的观察（按时刻）']==[source['observed'][i]['observation'] for i in ('2','1')]
+    legacy=_hindsight_packet(source,draft,window_roles=True)
+    assert 'hindsight_timeline' not in legacy and 'teaching_context' not in legacy['lines'][by_field['$.tradeoff']]
+
+
+def test_player_hindsight_rejects_editor_notes_and_reconstructs_cost_from_the_same_advice_and_selected_events():
+    from lol_coach.hindsight_teaching import replacement,sourced_lines,writing_issues
+    source=dict(sealed_advice={'expected_costs':['可能来不及接应女警。'],'switch_if':['看见她后撤就停。']},
+                observed={'1':dict(kind='nearby_opponent_seen_by_team',seconds_after_pause=2,observation='塔姆距本人约 712 码。'),
+                          '2':dict(kind='nearby_opponent_seen_by_team',seconds_after_pause=3,observation='大嘴距本人约 485 码。')})
+    draft={'lesson':'先看女警。\\n\\n【证据对照】resolved=true','tradeoff':'该方向决策缺乏实证，收益未明确。'}
+    assert {v.partition(' 原句')[0] for v in writing_issues(draft)}=={'$.tradeoff','$.lesson'}
+    lines=sourced_lines(source,['1'])
+    assert '接应女警' in lines['tradeoff'] and '712' in lines['tradeoff'] and '485' not in lines['tradeoff']
+    assert '485' in sourced_lines(source,['1','2'])['tradeoff'] and '后撤就停' in lines['lesson']
+    assert not writing_issues(lines)
+    assert replacement(['unknowns',0],'本人是否与女警同屏未知。',lines)==lines['camera']
+    assert replacement(['unknowns',0],'那次龙是谁拿的。',lines) is None
+    source['observed']['3']={'kind':'player_camera','seconds_after_pause':4,'observation':'测试镜头'}
+    assert 'camera' not in sourced_lines(source,['1'])
+    assert writing_issues({'lesson':'先停住至少一个采样周期再走。'})
+    assert writing_issues({'lesson':'评估敌方是否可见，若可见则不得靠近。'})
+    assert not writing_issues({'lesson':'盾亮就靠近。若对手走到你和女警中间，先退回兵线。'})
+    source['sealed_advice']['switch_if']=['若灰屏则先等。','若女警后撤就回兵线。']
+    assert '女警后撤' in sourced_lines(source,['1'],prefer_tactical=True)['lesson']
+    from lol_coach.hindsight_teaching import observation_limits
+    limits=observation_limits(source)
+    assert replacement(['unknowns',0],'队友是否收到了信号。',limits)==limits['ack']
+    assert replacement(['unknowns',0],'哪一招当时就绪。',limits)==limits['spells']
+    assert replacement(['unknowns',0],'技能是否就绪。',limits)==limits['spells']
+    source['observed']['4']={'kind':'own_cast_position','observation':'测试施法'}
+    source['observed']['5']={'kind':'ping_acknowledged','observation':'测试接收回执'}
+    assert 'ack' not in observation_limits(source)
+    assert 'spells' not in observation_limits(source)
+
+
 def test_truncated_local_output_retries_with_the_same_input_and_larger_window(monkeypatch):
     model=LocalReviewModel()
     monkeypatch.setattr(model,'identity',lambda:{})

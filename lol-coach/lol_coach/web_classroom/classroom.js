@@ -93,6 +93,7 @@ function studentText(value) {
   if (onlyIds.test(raw)) return '';
   return raw.replace(/\b(?:continue_action|change_action|leave_now|help_then_leave|clear_then_leave)\b/g,
       (id) => actionNames[id])
+    .replace(/[A-Za-z0-9_]+/g, (id) => Object.hasOwn(names, id) ? names[id] : id)
     .replace(evidenceNote, (id, at, full) => keyContext.test(full.slice(0, at)) ? id : '')
     .replace(evidenceId, (id, at, full) => {
       const before = full.slice(0, at), after = full.slice(at + id.length);

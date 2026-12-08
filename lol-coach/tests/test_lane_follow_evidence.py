@@ -1,7 +1,7 @@
 import pytest
 
 from lol_coach.decision_grounding import decision_grounding, grounding_errors
-from lol_coach.lane_follow import lane_follow_geometry
+from lol_coach.lane_follow import clarify_partner_target, lane_follow_geometry
 from lol_coach.personal_episode import refresh_identity
 from lol_coach.review_wire import compact_personal_receipt
 from lol_coach.round_tools import round_call
@@ -40,6 +40,17 @@ def test_unrelated_distant_or_stale_pairs_do_not_add_conversation(lane):
     assert not lane_follow_geometry(f,{})
     assert not lane_follow_geometry(f,{'self':(10,[0,0],'f1'),'ally':(8,[5,0],'f2'),'enemy':(10,[10,0],'f3')})
     assert not lane_follow_geometry(f,{'self':(10,[0,0],'f1'),'ally':(10,[3500,0],'f2'),'enemy':(10,[10,0],'f3')})
+
+
+def test_contingent_follow_requires_a_named_shared_opponent(lane):
+    frame=lane['frame']
+    valid='只有大嘴实际进入W范围、本人技能栏亮着且凯特琳能跟上时，才考虑接控。'
+    clarified=clarify_partner_target(frame,valid)
+    assert clarified==valid.replace('凯特琳能跟上','你也看见凯特琳能对同一个目标大嘴出手')
+    assert not grounding_errors({'objective':clarified},frame)
+    for ambiguous in (valid.replace('大嘴','大嘴或塔姆'),valid.replace('大嘴','敌人'),
+                      valid.replace('只有','现在'),valid.replace('凯特琳','塔姆')):
+        assert clarify_partner_target(frame,ambiguous)==ambiguous
 
 
 @pytest.mark.parametrize(('line','denied'),[

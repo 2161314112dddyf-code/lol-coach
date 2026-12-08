@@ -120,10 +120,16 @@ def step_detail(session, step, *, replay_clock=None):
     frame = bundle['frame']
     decision = frame['decision']
     actor = decision['player_entity_id']
+    durable=(Path(session)/'job.json').is_file()
+    def show(text):
+        from .position_observations import player_map_wording
+        from .teaching_phase import player_switch_action
+        value=player_forecast_text(text)
+        return player_map_wording(frame,player_switch_action(value,answer.get('options',[]))) if durable else value
     champion = next(hero['champion'] for hero in frame['lineup'] if hero['entity_id'] == actor)
     rec = answer.get('recommendation') or {}
-    options = [dict(action=player_forecast_text(row['action']), gains=[player_forecast_text(v) for v in row.get('gains', [])],
-                    costs=[player_forecast_text(v) for v in row.get('costs', [])])
+    options = [dict(action=show(row['action']), gains=[show(v) for v in row.get('gains', [])],
+                    costs=[show(v) for v in row.get('costs', [])])
                for row in answer.get('options', [])]
     switch = [answer['switch_if']] if answer.get('switch_if') else rec.get('switch_conditions', [])
     map_frame = frame
@@ -134,10 +140,10 @@ def step_detail(session, step, *, replay_clock=None):
         map_frame['personal_camp_fact_ids'] = frame.get('personal_camp_fact_ids', [])
     return dict(step=step, at=decision['at_seconds'], clock=_clock(decision['at_seconds']), champion=champion,
                 team=decision['observer_team_id'], build=decision['build'], title=_title(answer),
-                lesson=dict(objective=player_forecast_text(answer.get('objective') or answer.get('change')),
-                            first_step=player_forecast_text(answer['immediate_action']),
-                            why=player_forecast_text(classroom_reason(session, step, answer)),
-                            options=options, switch_if=[player_forecast_text(s) for s in switch]),
+                lesson=dict(objective=show(answer.get('objective') or answer.get('change')),
+                            first_step=show(answer['immediate_action']),
+                            why=show(classroom_reason(session, step, answer)),
+                            options=options, switch_if=[show(s) for s in switch]),
                 map=_map(map_frame, _source(bundle)))
 
 

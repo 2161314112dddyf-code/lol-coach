@@ -111,7 +111,7 @@ def main():
     if not out.is_relative_to(base) or out==base:
         parser.error('实测回执须保存在本机 data/private 下的新目录。')
     out.mkdir(parents=True,exist_ok=False)
-    model=None if args.contract_only else LocalReviewModel(args.review_model)
+    model=None if args.contract_only else LocalReviewModel(args.review_model,recover_service=True)
     controls = None
     if model:
         from lol_coach.autonomous_review import qualify

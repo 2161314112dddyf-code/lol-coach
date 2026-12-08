@@ -33,6 +33,47 @@ def command_to_base(decision, command):
                 scope='正值表示走到命令终点会离本方门牙塔中心更远。位置使用静态几何；塔存亡、局部撤退与路径安全需另证。')
 
 
+_RETREAT=re.compile(r'沿(?:实际(?:位移|移动|走位)方向|(?:最后(?:一条)?|当前|原)指令(?:的(?:东北|东南|西北|西南|东|西|南|北)方向)?)'
+                    r'(?:继续)?(?:朝|向)(?:己方|我方|自家)基地(?:一)?侧(?:撤退|退|撤)')
+
+
+def retire_direction_claims(witness,lines):
+    base=witness.get('command_to_own_base') or {}
+    route=witness.get('route') or {}
+    if (not base or base.get('command_fact_id')!=route.get('fact') or base['endpoint_distance_change']>=-50):
+        return {}
+    movement=witness.get('observed_motion') or {}
+    def replace(m):
+        if '实际' in m[0]:
+            if movement.get('gap',0)>0 and movement.get('direction')==base.get('from_start'):
+                return m[0]
+        elif route['first']==route['goal']:
+            return m[0]
+        return f"以己方基地一侧为撤退目标（原指令首段向{route['first']}，终点在起点的{route['goal']}侧）"
+    changes={}
+    for entry in lines.values():
+        field=entry['field']
+        if not (field in ('$.immediate_action','$.macro_round.map_goal') or
+                re.fullmatch(r'\$\.(?:role_assignments\[\d+\]\.role|options\[\d+\]\.action)',field)):
+            continue
+        text=entry['text']
+        fixed=_RETREAT.sub(replace,text)
+        if fixed!=text:
+            changes[field]=dict(value=fixed,reason='分清原指令的首段、终点和最后两次实际样点。基地侧以本方门牙塔地图位置复算。')
+    return changes
+
+
+def sealed_retreat_findings(bundle,lines):
+    if not any(_RETREAT.search(r['text']) for r in lines.values()):
+        return {}
+    from .claim_witness import freeze
+    from .decision_grounding import decision_grounding
+    scene=decision_grounding(bundle['frame'])
+    witness=freeze(bundle['frame'],scene)
+    witness['command_to_own_base']=scene.get('relative_positions',{}).get('command_to_own_base')
+    return {field:row['reason'] for field,row in retire_direction_claims(witness,lines).items()}
+
+
 def claims_old_step_approaches(phrase, target):
     return (re.search(r'(?:走完|走到原终点|走到旧终点|继续沿原指令)[^。；]{0,20}?'
                       r'(?:向|朝|往|靠近|接近)\s*' + target + r'(?:所在侧|的方向)?(?:接近|靠)?', phrase, re.I)

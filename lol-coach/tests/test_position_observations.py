@@ -19,6 +19,180 @@ def position_input():
     return frame,witness
 
 
+def test_projection_and_player_position_refer_to_the_correct_subject_and_time():
+    from lol_coach.teaching_phase import review_context
+    assert review_context('$.options[1].end_state',option_outcomes=True)['phase']=='projection'
+    assert review_context('$.options[1].end_state') is None  # Older signed packets.
+    _,w=position_input()
+    w['option_outcomes']=True
+    w['heroes']['a']['relative']=None
+    w['sample_pairs']['current']['a']['fresh']=True
+    words=observations(w,'新采样时凯特琳在潘森旁边。')
+    assert not any('缺少一秒' in str(v) for v in words.values())
+    assert '女警(Caitlyn)本停两点比较' in words
+    w['sample_pairs']['current']['a']['fresh']=False
+    stale=observations(w,'新采样时凯特琳在潘森旁边。')
+    assert '缺少' in stale['女警(Caitlyn)相对位置']
+    assert '潘森(Pantheon)相对位置' not in stale
+
+
+def test_only_fresh_allied_minions_of_the_named_lane_prove_the_stop_landmark():
+    from lol_coach.position_observations import allied_wave_positions
+    frame,w=position_input()
+    w['heroes']['p']['last_position']={'xz':[100,100],'at':9.8,'age':.2}
+    units=[dict(sampled_at=t,last_xz=[x,100],team_id=team) for t,x,team in
+           [(9.5,155,100),(9.8,170,100),(9.8,101,200),(10.1,100,100),(8,999,100)]]
+    fact=dict(field='lane_current_units_and_groups',observed_at_seconds=10,
+              value=dict(lane='bot',observer_team_id=100,count_scope='own_team_observed_live_only',units=units))
+    frame['facts']['wave']=fact
+    rows=allied_wave_positions(frame,w)
+    assert rows=={'bot':dict(player_at=9.8,unit_at=9.5,xz=[155,100],gap=55,count=2)}
+    w['allied_wave_positions']=rows
+    known=observations(w,'先和凯特琳到下路小兵附近停。')
+    assert '凯特琳' in known['女警(Caitlyn)英雄身份'] and '55码' in known['下路己方小兵']
+    fact['available_at_seconds']=11
+    assert not allied_wave_positions(frame,w)
+    fact['available_at_seconds']=10
+    fact['value']['observer_team_id']=200
+    assert not allied_wave_positions(frame,w)
+
+
+def test_last_observed_order_corrects_a_wrong_heading_without_touching_other_people_or_plans():
+    from lol_coach.position_observations import correct_reported_order
+    orders={'本停':dict(at=269.514,first='北',goal='北'),'上停':dict(at=167.59,first='东北',goal='东北')}
+    prefix='上一停要求你向西退，但本帧本人采样已到新的位置，'
+    right=prefix+'最后一条命令又改为向北。'
+    wrong=prefix+'最后一条命令又改为向西。'
+    assert correct_reported_order(orders,right)==right
+    fixed=correct_reported_order(orders,wrong)
+    assert fixed==prefix+'你在269.51秒发出的移动指令，首段和终点都朝北。'
+    assert correct_reported_order(orders,'你最后一条移动指令朝西。')==fixed[len(prefix):]
+    for line in ('女警最后一条命令又改为向西。','上一停你最后一条命令是向西。',
+                 '如果你最后一条命令是向西，就回头。','上停建议“你最后一条命令改为向西”。'):
+        assert correct_reported_order(orders,line)==line
+    assert correct_reported_order({},wrong)==wrong
+    assert correct_reported_order({'本停':dict(at=269.51,first='北',goal='西')},wrong)==wrong
+
+
+def test_team_visibility_query_supersedes_a_past_event_and_names_the_hero_in_the_value():
+    _,w=position_input()
+    w['option_outcomes']=6
+    w['observer_states']={'e':dict(visible=True,at=10,observed=9.9)}
+    now=observations(w,'塔姆本帧可见。')
+    assert '塔姆(TahmKench)可见状态' not in now
+    assert '塔姆(TahmKench)过去的单次视野记录' not in now
+    assert '10.00秒暂停时，本队查询的对象是敌方塔姆(TahmKench)，可见' in now['塔姆(TahmKench)暂停时本队视野查询']
+    previous=observations(w,'塔姆此前有一次视野变化，现在可见。')
+    assert '8.00秒的本队视野记录中，敌方塔姆(TahmKench)不可见' in previous['塔姆(TahmKench)过去的单次视野记录']
+    w['option_outcomes']=4
+    assert observations(w,'塔姆本帧可见。')['塔姆(TahmKench)可见状态']=='不可见，记录时刻 8.00 秒。'
+
+
+def test_zero_length_latest_order_is_never_replaced_by_an_earlier_direction():
+    from lol_coach.position_observations import correct_reported_order,sampled_orders
+    frame,_=position_input()
+    def order(t,points):
+        return dict(entity_id='p',field='personal_movement_sample',unit='map11_world_xz',observed_at_seconds=t,
+                    value=dict(start_xz=[10,10],commanded_path_xz=points))
+    frame['facts'].update(move=order(8,[[10,10],[10,30]]),zero=order(9.9,[[10,10],[10,10]]))
+    current=sampled_orders(frame)
+    assert current['本停']==dict(at=9.9,first='重合',goal='重合')
+    assert sampled_orders(frame,include_stops=False)['本停']['first']=='北'
+    assert correct_reported_order(current,'先停住，不沿旧指令继续向东南深入。')=='先停住，先别向东南深入。'
+    for text in ('女警不沿旧指令继续向东南深入。','上一停教练说，你不沿旧指令继续向东南深入。'):
+        assert correct_reported_order(current,text)==text
+    frame['facts']['zero']=order(9.9,[[10,10],[20,10],[10,10]])
+    assert sampled_orders(frame)['本停']==dict(at=9.9,first='东',goal='重合')
+
+
+def test_named_switch_requires_a_real_option_and_each_observable_actor():
+    from lol_coach.teaching_phase import action_language_issue,lost_option_switch,observable_option_switch
+    _,w=position_input()
+    w.update(switch_options=['continue_action','change_action'],observer_states={'e':dict(visible=False)})
+    cue='若 Caitlyn 后撤或 TahmKench 先露头，就改走 change_action。'
+    assert observable_option_switch(w,cue)
+    for wrong in (cue.replace('Caitlyn','不在场的人'),cue.replace('先露头','已施放W'),cue.replace('change_action','other')):
+        assert not observable_option_switch(w,wrong)
+    w['observer_states']['e']['visible']=True
+    assert not observable_option_switch(w,cue)
+    assert lost_option_switch(cue,'队友没有后撤，故不触发 change_action。')
+    assert not lost_option_switch(cue,'目前尚未触发。'+cue)
+    assert action_language_issue('若队友后撤，该条件未被证实，需画面确认。')
+    assert action_language_issue('先停步；技能未触发，当前状态为待观察。')
+    assert not action_language_issue('保留技能，等队友先手再决定。')
+    assert not action_language_issue('如果技能未触发，可以再看一次图标。')
+
+
+def test_old_threat_assessment_uses_the_old_team_query_and_coaching_reason():
+    from lol_coach.autonomous_review import _past_excerpt
+    from lol_coach.teaching_phase import previous_assessment
+    frame,w=position_input()
+    past=frame['task']['previous_plan']
+    past['decision_card']['recommendation']={'why':'当时塔姆可见，先和女警站一起。'}
+    def record(clock,side,state):
+        return dict(entity_id='entity:e',field='observer_visibility',previous_frame_id='earlier',
+                    temporal_scope='historical_previous_frame',observed_at_seconds=clock,
+                    value={'team_id':side,'visible':state})
+    past['historical_facts'].update(old=record(4.9,100,True),future=record(5.1,100,False),
+                                   other_team=record(5,200,False),late={**record(5,100,False),'available_at_seconds':7})
+    w['previous_assessment']=previous_assessment(frame)
+    assert '对本队可见' in w['previous_assessment']['上停本队视野中的TahmKench']
+    assert w['previous_assessment']['上停主讲选择的理由']==past['decision_card']['recommendation']['why']
+    assert _past_excerpt('上一停把塔姆当作近处威胁；本帧他不可见。',w)=='上一停把塔姆当作近处威胁'
+    from lol_coach.position_observations import observed_stop_instruction
+    w.update(teaching_integrity=2,option_outcomes=10,observer_states={'e':{'visible':True}})
+    clause='若塔姆肯奇出现在本人与凯特琳之间，停止靠过去，改在能看见双方的位置停住。'
+    assert observed_stop_instruction(w,'$.recommendation.switch_conditions[0]',clause,None)
+    assert not observed_stop_instruction(w,'$.recommendation.switch_conditions[0]',clause.replace('若','现在'),None)
+    assert not observed_stop_instruction(w,'$.recommendation.switch_conditions[0]',clause.replace('凯特琳','场外人物'),None)
+
+
+def test_student_can_hear_the_actual_alternative_and_retain_its_direction():
+    from lol_coach.teaching_phase import player_switch_action
+    options=[dict(id='change_action',action='停掉当前东北指令，朝女警方向退；等塔姆露头再决定。')]
+    assert player_switch_action('若队友后撤，就改走 change_action。',options)=='若队友后撤，就换个走法，停掉当前东北指令，朝女警方向退。'
+    assert player_switch_action('若队友后撤，就改走 no_such_option。',options).endswith('no_such_option。')
+
+
+def test_previous_advice_cannot_overrule_an_actual_move_order():
+    from lol_coach.position_observations import sampled_orders
+    from lol_coach.autonomous_review import _pair_evidence
+    frame,w=position_input()
+    me=frame['decision']['player_entity_id']
+    def order(t,xz):
+        return dict(entity_id=me,field='personal_movement_sample',observed_at_seconds=t,available_at_seconds=t,
+                    unit='map11_world_xz',value=dict(start_xz=[100,100],commanded_path_xz=[[100,100],xz]))
+    before=order(4,[180,180]);before['previous_frame_id']='earlier'
+    frame['task']['previous_plan']['historical_facts']['actual']=before
+    frame['facts']['current-order']=order(9.99,[100,200])
+    frame['facts']['future-order']=order(10.01,[20,100])
+    frame['facts']['other-order']={**order(10,[20,100]),'entity_id':'a'}
+    w['sampled_orders']=sampled_orders(frame)
+    assert w['sampled_orders']=={'本停':dict(at=9.99,first='北',goal='北'),'上停':dict(at=4,first='东北',goal='东北')}
+    w['authored_plans']={'上停建议':'向西走','本停建议':'去和队友并排'}
+    packet=dict(witness=w,evidence={'scene.relative_positions':{},'additional':{}},
+                lines={'L1':dict(field='$.continuation.reason',text='本帧最后一条命令又改为向北。')})
+    facts=_pair_evidence(packet,'L1','scene.relative_positions')
+    assert '首段朝北' in facts['本停最近的本人实际移动命令'] and '向西走' not in str(facts)
+    before['previous_frame_id']='wrong'
+    assert '上停' not in sampled_orders(frame)
+
+
+def test_player_reads_a_measured_map_bearing_and_still_checks_their_own_screen(monkeypatch):
+    from lol_coach import decision_grounding
+    from lol_coach.position_observations import player_map_wording
+    actor=dict(champion='Caitlyn',direction='西北',gap=92.2,sampled_at=[59.77,59.47])
+    monkeypatch.setattr(decision_grounding,'decision_grounding',lambda f:{'relative_positions':{'own_to_hero':[actor]}})
+    frame={'decision':{'at_seconds':59.97}}
+    original='靠向凯特琳（她在你屏幕偏西北、同一屏约 92 码），再看她是否跟上。'
+    assert player_map_wording(frame,original)=='靠向凯特琳（她在你西北方向，两个地图样点相距约92码），再看她是否跟上。'
+    for text in (original.replace('凯特琳','塔姆'),original.replace('92','800'),
+                 '如果'+original,'下一眼看看女警是否还跟你同一屏。'):
+        assert player_map_wording(frame,text)==text
+    actor['sampled_at'][1]=60.01
+    assert player_map_wording(frame,original)==original
+
+
 def test_same_actor_distances_separate_previous_and_dated_points():
     _,w=position_input()
     reports=observations(w,'上一停女警在近处，看看现在她的位置。')

@@ -93,6 +93,10 @@ def lane_total_errors(path, text, frame, lanes):
     for clause in re.split(r'[。；;，,！？!?]',text):
         subject=re.search(r'(上路|中路|下路)(?:目前|现在|本帧|当前|共|合计|登记|观测|看到|采样|到|了|还|有|的|剩下|\s)*'
                           r'(?:己方|我方|本方)(?:一共|共|合计|登记|还剩|有|\s)*(\d+)\s*(?:个|只|名)(?:小兵|兵)(?!种)',clause)
+        if not subject:
+            subject=re.search(r'(上路|中路|下路)(?:当前|本帧|目前|的|\s)*(?:己方|我方|本方)'
+                              r'(?:登记的|观测到的|存活的?|活着的|的|\s)*小兵(?:数量)?\s*'
+                              r'(?:已到|共有|有|合计|为|还剩)\s*(\d+)\s*(?:个|只|名)',clause)
         if not subject or re.search(r'若|假如|如果|假设|可能|至少|至多|身边|附近|这波|下一波|上一波|这组',clause):
             continue
         active=[lane for lane in lanes if lane.get('lane')==names[subject[1]]

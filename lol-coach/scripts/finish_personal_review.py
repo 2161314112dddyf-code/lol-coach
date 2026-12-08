@@ -1,5 +1,6 @@
 """Generate or resume post-decision lessons for a sealed range of a personal match."""
 import argparse
+from contextlib import nullcontext
 import hashlib
 import json
 from pathlib import Path
@@ -26,11 +27,14 @@ def main():
     parser.add_argument('--local-judge',action='store_true',help='Use the local file bridge for independent full-draft review')
     parser.add_argument('--timeout',type=float,default=180)
     parser.add_argument('--workers',type=int,choices=range(1,5),default=1,help='Concurrent independent hindsight windows after sealing every decision')
+    parser.add_argument('--existing-drafts-only',action='store_true',help='Recheck stored provider drafts locally, without making another provider request')
     args = parser.parse_args()
     session = args.session.resolve()
     manifest = json.loads((session/'manifest.json').read_bytes())
     policy = manifest.get('review_policy')
     args.backend = args.backend or ('api' if policy else 'local')
+    if args.existing_drafts_only and (not policy or args.backend!='api'):
+        parser.error('--existing-drafts-only 仅用于具有本机独立审稿策略的课程。')
     local_model = None
     if policy:
         from lol_coach.autonomous_review import POLICY, qualified_controls
@@ -73,16 +77,19 @@ def main():
     client = None
     factory = lambda directory: observed_review
     if args.backend=='api':
-        client = ModelAPI.from_env(model=args.model,timeout=args.timeout)
-        client.repair_json = True
-        client.reasoning_effort = 'low'
-        client.retry_transient = True
-        client.private_source_markers = (source['source_sha256'],str(source['match']),args.replay.name,
-                                         'r3dlog.txt','xwechat_files','WeGameApps')
+        if not args.existing_drafts_only:
+            client = ModelAPI.from_env(model=args.model,timeout=args.timeout)
+            client.repair_json = True
+            client.reasoning_effort = 'low'
+            client.retry_transient = True
+            client.private_source_markers = (source['source_sha256'],str(source['match']),args.replay.name,
+                                             'r3dlog.txt','xwechat_files','WeGameApps')
         factory = None
-    finish_execution_review(session,index,args,generator_factory=factory,ping_index=build_ping_index(raw),contact_index=contacts,
-                            api_client=client,following_at=clocks[stop] if stop<len(clocks) else None,workers=args.workers,
-                            local_model=local_model)
+    from lol_coach.review_job import locked_job
+    with locked_job(session) if manifest.get('job_sha256') else nullcontext():
+        finish_execution_review(session,index,args,generator_factory=factory,ping_index=build_ping_index(raw),contact_index=contacts,
+                                api_client=client,following_at=clocks[stop] if stop<len(clocks) else None,workers=args.workers,
+                                local_model=local_model)
     return 0
 
 

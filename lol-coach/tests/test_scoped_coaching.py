@@ -199,3 +199,16 @@ def test_hindsight_candidate_resumes_only_through_local_review(tmp_path):
     out=_review_hindsight_draft(write,req,tmp_path)
     assert len(remote)==1 and len(local)==1 and out['observed_actions']=='看到一次移动。'
     assert _review_hindsight_draft(write,req,tmp_path)==out and len(local)==len(remote)==1
+
+
+def test_hindsight_offline_retry_never_initializes_a_provider_and_reports_a_missing_original(tmp_path,monkeypatch):
+    from types import SimpleNamespace
+    from lol_coach.execution_review import review_generator
+    from lol_coach.model_api import ModelAPI
+    def unexpected(*args,**kwargs):
+        pytest.fail('offline recheck initialized a provider')
+    monkeypatch.setattr(ModelAPI,'from_env',unexpected)
+    writer=review_generator(tmp_path,SimpleNamespace(backend='api',existing_drafts_only=True,local_judge=False))
+    with pytest.raises(ValueError,match='之前保存'):
+        writer({})
+    assert not list(tmp_path.iterdir())

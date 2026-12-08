@@ -53,6 +53,15 @@ def authorship(trace):
     return 'provider'
 
 
+def add_usage(totals,usage):
+    for response in usage:
+        if response.get('provider')=='deepseek':
+            totals['responses']+=1
+            for key in ('prompt_tokens','completion_tokens','total_tokens','reasoning_tokens','prompt_cache_hit_tokens'):
+                if isinstance(response.get(key),int):
+                    totals[key]+=response[key]
+
+
 def audit(session, sequence_path):
     raw_paths = match_sequence_paths(sequence_path)
     sequence = read(sequence_path)
@@ -62,13 +71,29 @@ def audit(session, sequence_path):
     manifest_path = session/'manifest.json'
     manifest = read(manifest_path) if manifest_path.is_file() else None
     header_path=session/'session-header.json'
-    header=manifest or (read(header_path) if header_path.is_file() else None)
+    header=read(header_path) if header_path.is_file() else manifest
+    durable=bool(header and header.get('job_sha256'))
+    bases=None
+    revision=None
+    revision_history=[]
+    teaching_issue=None
+    if durable:
+        from lol_coach.review_job import first_teaching_issue,load_job,verified_revision_history
+        _,job,bases=load_job(session)
+        revision_history=verified_revision_history(session,job)
+        revision=revision_history[0] if revision_history else None
+        teaching_issue=first_teaching_issue(session)
+        if job['sequence']!=sequence or manifest and any(manifest.get(k)!=v for k,v in header.items() if k!='steps'):
+            raise ValueError('本轮运行与开局时冻结的序列或封面不符。')
     if header and (header.get('perspective') != 'personal' or
                    header['planned_stops'] != len(raw_paths) or len(header['steps']) > len(raw_paths)):
         raise ValueError('会话视角或计划分母与冻结选择不一致。')
     measures, tool_totals, usage_totals = Counter(), Counter(), Counter()
+    mcp_usage={name:Counter() for name in ('host_prefetched','in_first_writer_input','model_requested','model_received')}
     accepted_by_author = Counter()
     rows, previous = [], None
+    prior_bundle=prior_answer=None
+    first_attempt_prefix=0
     for step, (raw, choice) in enumerate(zip(raw_paths, sequence['selections'], strict=True), 1):
         raw_frame = read(raw)['frame']
         if raw_frame['task'].get('previous_plan'):
@@ -90,13 +115,28 @@ def audit(session, sequence_path):
             raise ValueError(f'第 {step} 停的冻结来源与个人视角不符。')
         row['continuity'] = continuity(previous, frame['task'].get('previous_plan'), step == 1)
         previous = None
+        attempts=[]
+        if durable:
+            attempts=sorted(p for p in (directory/'attempts').glob('[0-9]*') if p.is_dir() and p.name.isdigit())
+            row['attempts']=len(attempts)
+            row['attempt_statuses']=[read(p/'step.json')['status'] if (p/'step.json').exists() else 'interrupted_or_running' for p in attempts]
+            for pattern in ('provider-stage-*.json','scoped-receipt-*.json'):
+                for receipt in directory.glob(pattern):
+                    add_usage(usage_totals,read(receipt)['usage'])
         detail = (manifest['steps'][step-1] if manifest and step <= len(manifest['steps']) else
                   next((read(directory/name) for name in ('evaluation.json','sealed-step.json')
                         if (directory/name).is_file()), None))
         row['status'] = 'started_no_finished_receipt'
         if detail is None:
             continue
-        result = read(directory/'result.json')
+        result_path=directory/'result.json'
+        if durable:
+            if detail['status']!='completed':
+                matching=next((p for p in reversed(attempts) if (p/'step.json').exists() and read(p/'step.json')==detail),None)
+                if matching is None:
+                    raise ValueError('未签收的记录与本题留存的尝试不符。')
+                result_path=matching/'result.json'
+        result = read(result_path)
         if (detail['frame_id'] != frame['frame_id'] or detail['input_sha256'] != file_sha256(directory/'bundle.json')
                 or detail['status'] != result['status'] or detail['model_calls'] != result['model_calls']
                 and not detail.get('reused_from')):
@@ -104,6 +144,12 @@ def audit(session, sequence_path):
         count, first_pass = candidates(result['trace'])
         trace = result['trace']
         syntax_retry = any(e['event'] == 'fresh_request_retry' for e in trace)
+        if durable and len(attempts)>1:
+            row['selected_attempt_first_candidate_passed']=first_pass
+            original_file=attempts[0]/'result.json'
+            first_trace=read(original_file)['trace'] if original_file.is_file() else []
+            _,first_pass=candidates(first_trace)
+            syntax_retry=any(e['event']=='fresh_request_retry' for e in first_trace)
         reviews = [e['result'] for e in trace if e['event'] == 'evidence_review'
                    and e['result'].get('method') in ('model_evidence_review','model_evidence_and_scene_review','autonomous-local-review/v1')]
         tools = [item.get('name','get_reference') for e in trace if e['event'] in ('tool_results','reference_results')
@@ -114,13 +160,8 @@ def audit(session, sequence_path):
             cloud = cloud and manifest['backend'] == 'api'
         reused = bool(detail.get('reused_from'))
         cloud = cloud and not reused
-        if not reused:
-            for response in usage:
-                if response.get('provider') == 'deepseek':
-                    usage_totals['responses'] += 1
-                    for key in ('prompt_tokens','completion_tokens','total_tokens','reasoning_tokens','prompt_cache_hit_tokens'):
-                        if isinstance(response.get(key),int):
-                            usage_totals[key] += response[key]
+        if not reused and not durable:
+            add_usage(usage_totals,usage)
         row.update(status=result['status'], candidate_drafts=count, fresh_provider_receipt=cloud,
                    first_candidate_passed=first_pass, initial_transport_retried=syntax_retry,
                    independent_reviews=len(reviews), tools=tools, reused=reused, cause=result['error'])
@@ -145,16 +186,33 @@ def audit(session, sequence_path):
             # Independently report what can still be proved about a historical run after an
             # input, evidence rule or file changes. A failed check breaks the accepted chain.
             failures={}
+            if durable:
+                from lol_coach.round_chain import attach_previous_plan
+                try:
+                    expected=bases[step-1] if step==1 else attach_previous_plan(bases[step-1],prior_bundle,prior_answer,max_chars=300000)
+                    if expected!=bundle or read(directory/'sealed-step.json')!=detail:
+                        raise ValueError('下一停的完整输入与真实上一停封存建议不一致。')
+                except (ValueError,KeyError,TypeError,OSError) as exc:
+                    failures['job_continuity']=str(exc)
             if cloud and (header or {}).get('review_policy',{}).get('method')=='autonomous-local-review/v1':
-                from lol_coach.review_recovery import _verify_author
+                from lol_coach.review_recovery import _verify_author, _verify_tools
+                from scripts.audit_decision_tool_use import trace_use
                 from scripts.run_review_agent import api_round_generator
                 try:
+                    _verify_tools(bundle,result)
                     proof=_verify_author(directory,detail,result,frame,api_round_generator,verify_inputs=True)
+                    use=trace_use(trace)
+                    forwarded=Counter(use['prefetch_in_first_model_input'])
+                    if forwarded!=use['host_prefetched'] or use['model_requested']!=use['model_received']:
+                        raise ValueError('工具调用与送入主讲的回执不一致。')
                 except (ValueError,KeyError,OSError) as exc:
                     failures['provider']=str(exc)
                 else:
                     row['verified_first_provider_sha256']=proof['first_provider_answer_sha256']
                     row['forwarded_tools']=proof['forwarded_tools']
+                    for name in ('host_prefetched','model_requested','model_received'):
+                        mcp_usage[name].update(use[name])
+                    mcp_usage['in_first_writer_input'].update(forwarded)
                     measures['verified_provider_stops']+=1
                 protocol=detail.get('mcp_protocol')
                 if isinstance(protocol,str) and len(protocol)==10 and protocol[4:5]=='-' and protocol[7:8]=='-':
@@ -183,6 +241,10 @@ def audit(session, sequence_path):
                 measures['verification_failures']+=1
                 continue
             previous = dict(frame_id=frame['frame_id'], at=frame['decision']['at_seconds'],answer_sha256=digest(answer))
+            if durable:
+                prior_bundle,prior_answer=bundle,answer
+                if step==first_attempt_prefix+1 and row['attempt_statuses']==['completed']:
+                    first_attempt_prefix+=1
             measures['formally_accepted'] += 1
             if cloud and count > 0:
                 author = authorship(result['trace'])
@@ -206,6 +268,7 @@ def audit(session, sequence_path):
                       and measures['deepseek_response_stops']==planned and measures['verified_provider_stops']==planned
                       and sum(accepted_by_author.values())==planned
                       and set(accepted_by_author)<={'provider','autonomous_local_edit','scoped_cloud_edit','local_fact_explanation'})
+    autonomous=autonomous and not teaching_issue
     autonomous_course = False
     from lol_coach.classroom_edition import EDITS
     if autonomous and not (session/EDITS).exists() and (session/'execution-course.json').is_file():
@@ -218,16 +281,20 @@ def audit(session, sequence_path):
                 session/f"{chapter['step']:02}",read(session/f"{chapter['step']:02}"/'execution.json'),
                 read(session/f"{chapter['step']:02}"/'execution-answer.json'),policy=policy)
             for chapter in seal['chapters']))
-    return dict(continuous_autonomous_decisions_complete=autonomous,autonomous_course_complete=autonomous_course,
+    restart_report=(dict(first_attempt_contiguous_stops=first_attempt_prefix,
+                        stops_with_multiple_attempts=sum(r.get('attempts',0)>1 for r in rows)) if durable else {})
+    return dict(continuous_autonomous_decisions_complete=autonomous,autonomous_course_complete=autonomous_course,**restart_report,
+                **({'revision':revision,'revision_history':revision_history} if revision else {}), **({'teaching_issue':teaching_issue} if teaching_issue else {}),
                 reviewer_controls_verified=controls_verified,
                 schema='fresh-course-audit/v1', session=session.name, sequence_sha256=file_sha256(sequence_path),
-                finalized=bool(manifest), planned=planned, finished=measures['finished'],
+                finalized=bool(manifest and (not durable or sealed)), planned=planned, finished=measures['finished'],
                 zero_model_call_stops=measures['zero_model_call_stops'], deepseek_response_stops=measures['deepseek_response_stops'],
                 verified_provider_stops=measures['verified_provider_stops'],stdio_mcp_stops=measures['stdio_mcp_stops'],
                 verification_failures=measures['verification_failures'],
                 first_pass_without_transport_retry=measures['first_pass_without_transport_retry'],
                 stops_reviewed=measures['stops_reviewed'], reviewer_verdicts=measures['independent_verdicts'],
-                tool_receipts=dict(tool_totals), reported_deepseek_usage=dict(usage_totals),
+                tool_receipts=dict(tool_totals),mcp_usage={k:dict(v) for k,v in mcp_usage.items()},
+                reported_deepseek_usage=dict(usage_totals),
                 unfinished=planned-measures['finished'], new_deepseek_candidate_stops=measures['new_deepseek_candidate_stops'],
                 new_first_candidate_passes=measures['new_first_candidate_passes'],
                 formally_accepted=measures['formally_accepted'],
@@ -249,7 +316,11 @@ if __name__ == '__main__':
     args = parser.parse_args()
     report = audit(args.session,args.sequence)
     if args.output:
-        atomic_json(args.output,report)
+        if args.output.is_file():
+            if read(args.output)!=report:
+                parser.exit(2,'现有验收记录与本次复查不同。请为新报告选一个新路径。\n')
+        else:
+            atomic_json(args.output,report)
     print(json.dumps({k:v for k,v in report.items() if k!='steps'},ensure_ascii=False))
     required = {'provider-only':'continuous_fresh_decisions_complete','reviewed-course':'continuous_edited_delivery_complete',
                 'sealed-chain':'continuous_sealed_decisions_complete',

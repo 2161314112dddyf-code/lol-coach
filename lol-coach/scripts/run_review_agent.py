@@ -143,6 +143,8 @@ def api_round_generator(client, usage, directory=None, *, legacy_shared_schema=F
         from lol_coach.model_api import _wire_messages, _wire_value
         nonlocal stage_sequence
         stage_sequence += 1
+        if hasattr(client,'record_new_stage') and (not client.record_new_stage or reply is None and not counts):
+            return
         outgoing = _wire_messages(messages, schema)
         from lol_coach.review_wire import writer_tool_receipts
         receipts = writer_tool_receipts(outgoing)
@@ -538,8 +540,6 @@ async def run(args):
         # The November run repeatedly spent the entire completion allowance on hidden reasoning.
         # This setting applies to the local tool loop and its separate evidence reviewer only.
         api_client.reasoning_effort = 'low'
-    if not args.baseline:
-        from scripts.round_review_mcp import query, round_client
     if (args.previous_bundle is None) != (args.previous_answer is None):
         raise ValueError('supply_both_previous_bundle_and_previous_answer')
     if not 1 <= args.max_calls <= 20 or not 1 <= args.port <= 65535:
@@ -553,6 +553,9 @@ async def run(args):
         raise ValueError('本轮恢复的原始输入须独立于其他会话的答卷。')
     sequence = read_json(args.sequence) if getattr(args, 'sequence', None) else None
     subject = bind_session_subject(args, inputs + ([previous] if previous is not None else []))
+    if subject and api_client is not None:
+        api_client.private_source_markers=(_source(inputs[0]),str(subject['match_id']),
+                *(p.name for p in (args.subject_replay,args.lane_replay) if p), 'r3dlog.txt','xwechat_files','WeGameApps')
     origin = dict(perspective=args.perspective, replay_sha256=_source(inputs[0]),
                   match_id=subject['match_id'] if subject else None)
     if previous is not None and args.perspective != 'comparison' and previous['frame']['task'].get('review_origin') != origin:
@@ -623,6 +626,38 @@ async def run(args):
         if frames[0]['frame']['task']['continuity_status']['status'] != 'linked':
             raise ValueError('previous_decision_not_admissible: '+frames[0]['audit']['round_chain']['reason'])
     output = new_directory(args.output)
+    if getattr(args,'durable_job',False):
+        from lol_coach.review_job import locked_job
+        if not autonomous or not sequence or resume_requested(args) or previous is not None:
+            raise ValueError('可恢复课程须从全新的本人序列开始。')
+        with locked_job(output):
+            return await run_frozen(args,frames,sequence,subject,output,api_client,local_model,
+                                    replay_bytes=replay_bytes,path_index=path_index)
+    return await run_frozen(args,frames,sequence,subject,output,api_client,local_model,previous,answer,
+                            replay_bytes if personal_actions else None,path_index)
+
+
+def resume_requested(args):
+    return bool(getattr(args,'resume_from',None) or getattr(args,'revalidate_from',None)
+                or getattr(args,'continue_on_error',False) or getattr(args,'evaluate_all',False))
+
+
+async def run_frozen(args, frames, sequence, subject, output, api_client, local_model,previous=None,answer=None,
+                     replay_bytes=None,path_index=None,job_header=None):
+    if not args.baseline:
+        from scripts.round_review_mcp import query, round_client
+    from lol_coach.autonomous_review import AutonomousReview, POLICY
+    from lol_coach import review_job
+    personal_actions=getattr(args,'personal_actions',False)
+    autonomous=local_model is not None
+    local_edits=getattr(args,'local_editor',False)
+    check_prefix=getattr(args,'check_revalidation_prefix',None)
+    revalidate=getattr(args,'revalidate_from',None)
+    header_sha=getattr(args,'source_header_sha256',None)
+    evaluate_all=getattr(args,'evaluate_all',False)
+    continue_course=getattr(args,'continue_on_error',False)
+    durable=getattr(args,'durable_job',False)
+    job_mode=getattr(args,'job_mode',None)
     model_name = api_client.model if api_client is not None else getattr(args, 'model', None)
     manifest = dict(schema='round-agent-session/v1', backend=args.backend,
         variant='baseline' if args.baseline else 'round_tools', max_calls=args.max_calls,
@@ -632,7 +667,7 @@ async def run(args):
     if autonomous:
         # Check the reviewer before any paid writing or release of the first card.
         manifest['review_policy'] = dict(method=POLICY, **local_model.identity())
-        if check_prefix is None:
+        if check_prefix is None and job_header is None:
             from lol_coach.autonomous_review import qualify
             manifest['reviewer_controls'] = qualify(local_model,lambda result:atomic_json(output/'reviewer-qualification.json',result))
     manifest['planned_stops'] = len(frames)
@@ -641,7 +676,14 @@ async def run(args):
     if (resume or revalidate) and not recovery:
         raise ValueError('仅能恢复本人正式 API 课程。整局独立测量须重新作答。')
     prefix = None
-    if recovery:
+    if job_header is not None:
+        from lol_coach.autonomous_review import verified_control_record
+        if (job_header.get('review_policy')!=manifest.get('review_policy') or job_header['model']!=model_name or
+                not verified_control_record(read_json(output/'reviewer-qualification.json'),
+                                            job_header['reviewer_controls'],job_header['review_policy'])):
+            raise ValueError('本局原模型、审稿权重或开局自检与当前环境不符。')
+        manifest={**job_header,'steps':[]}
+    elif recovery:
         from lol_coach.review_recovery import (copy_checkpoint, read_prefix, review_signature,
                                               revalidate_checkpoint, revalidation_prefix)
         manifest['run_signature'] = review_signature(frames, dict(model=model_name, max_calls=args.max_calls,
@@ -657,6 +699,10 @@ async def run(args):
             if check_prefix is not None and check_prefix > len(prefix['steps']):
                 raise ValueError('本轮可核验的连续封存题数不足。')
             manifest['revalidation_origin'] = dict(session=revalidate.name, header_sha256=header_sha)
+        if durable:
+            settings=dict(lane=args.lane,target=args.target,help_seconds=args.help_seconds,max_calls=args.max_calls,
+                          catalog_history=args.catalog_history,review_model=args.review_model,port=args.port)
+            manifest['job_sha256']=review_job.prepare_job(output,frames,sequence,settings)
         atomic_json(output/'session-header.json', manifest)
     if evaluate_all:
         manifest['evaluation'] = 'all_prospective_decisions'
@@ -690,9 +736,33 @@ async def run(args):
             else:
                 raise ValueError('previous_decision_not_admissible: '+str(linked['audit']['round_chain']['reason']))
         directory = output / f'{i+1:02}'
-        directory.mkdir()
         path = directory / 'bundle.json'
-        atomic_json(path, bundle)
+        if job_mode and not (directory/'sealed-step.json').exists() and not (directory/'selected-attempt.json').exists():
+            for saved_step in sorted(directory.glob('attempts/[0-9]*/step.json')):
+                saved=read_json(saved_step)
+                if saved['status']=='completed' and not (saved_step.parent/'publication-rejection.json').exists():
+                    review_job.publish_candidate(directory,saved_step.parent,job_header,manifest['steps'],bundle,saved)
+                    break
+        if job_mode and not (directory/'sealed-step.json').exists() and (directory/'selected-attempt.json').exists():
+            review_job.finish_selection(directory,job_header,manifest['steps'],bundle)
+        if job_mode and (directory/'sealed-step.json').is_file():
+            row,answer=review_job.sealed_step(output,i+1,job_header,manifest['steps'],bundle)
+            manifest['steps'].append(row)
+            previous=bundle
+            continue
+        if job_mode=='repair' and not any(directory.glob('provider-stage-*.json')):
+            break
+        if job_mode and directory.exists():
+            if directory.resolve()!=directory or path.resolve()!=path:
+                raise ValueError('停点路径不属于原课程。')
+            if not path.exists() and all(re.fullmatch(r'bundle\.json\.[0-9a-f]{32}\.tmp',p.name)
+                                         and p.is_file() and p.resolve()==p for p in directory.iterdir()):
+                atomic_json(path,bundle)
+            if read_json(path)!=bundle:
+                raise ValueError('未封存的题目与当前真实上一停不一致。')
+        else:
+            directory.mkdir()
+            atomic_json(path,bundle)
         if revalidate and prefix is not None and i < len(prefix['steps']):
             try:
                 answer, proof = revalidate_checkpoint(revalidate,directory,i+1,prefix,bundle,api_round_generator)
@@ -767,13 +837,24 @@ async def run(args):
         detail['combat_catalog_sha256'] = (bundle['reference_library'][combat_ref]['catalog_sha256']
                                            if combat_ref else None)
         usage = []
-        worker = AutonomousReview(bundle,local_model,directory) if autonomous else None
+        attempt=review_job.new_attempt(directory) if durable else directory
+        transport=review_job.RecordedDraft(directory,None if job_mode=='repair' else api_client) if durable else api_client
+        worker = AutonomousReview(bundle,local_model,attempt) if autonomous else None
+        if durable and attempt.name!='01':
+            prior_issues=review_job.rejected_edits(attempt)
+            if prior_issues:
+                worker.editor_model=review_job.retry_editor(local_model,prior_issues,attempt,args.port,args.timeout)
+                atomic_json(attempt/'prior-editor-findings.json',prior_issues)
         def generator():
-            if api_client is not None:
-                writer = api_round_generator(api_client, usage, directory)
+            if transport is not None:
+                writer = api_round_generator(transport, usage, directory, **(transport.settings if durable else {}))
                 if worker is not None:
                     writer.local_edit = worker.edit
                     writer.edit_policy = POLICY
+                    if durable:
+                        # Corrections stay local. Only missing first-draft stages use the writer.
+                        writer.correct_sentence = lambda *_: None
+                        writer.repair_original_clauses = True
                 elif local_edits:
                     from lol_coach.local_decision_edit import local_editor
                     writer.local_edit = local_editor(directory/'editor_exchange',args.timeout)
@@ -830,26 +911,31 @@ async def run(args):
                     separate_evidence_repairs=args.backend == 'api',
                     max_repairs=3 if personal_actions and args.backend == 'api' else 1)
         detail.update(status=result['status'],model_calls=result['model_calls'],usage=usage,error=result['error'])
+        if durable:
+            if transport.rows and result['status']=='completed':
+                raise ValueError('当前答卷没有完整重放本题已有的首稿。')
+            atomic_json(attempt/'writing.json',dict(replayed_stages=transport.replayed,
+                    new_stage_requests=transport.new_requests,missing_stage=transport.missing_stage))
         audits = [e['result'] for e in result['trace'] if e['event'] == 'evidence_review']
         if audits:
-            atomic_json(directory/'claim-reviews.json', audits)
+            atomic_json(attempt/'claim-reviews.json', audits)
             if result['status'] == 'completed':
-                atomic_json(directory/'claim-review.json', audits[-1])
-        atomic_json(directory/'result.json',result)
+                atomic_json(attempt/'claim-review.json', audits[-1])
+        atomic_json(attempt/'result.json',result)
         if result['status']=='completed':
             from lol_coach.calculation_receipts import damage_receipts, render_damage_receipts
             answer = result['answer']
-            atomic_json(directory/'answer.json',answer)
+            atomic_json(attempt/'answer.json',answer)
             if personal_actions:
                 from lol_coach.lesson_threads import register_question
                 lesson_question = register_question(bundle, answer)
-                atomic_json(directory/'lesson-question.json', lesson_question)
+                atomic_json(attempt/'lesson-question.json', lesson_question)
                 detail['lesson_question_sha256'] = digest(lesson_question)
             receipts = damage_receipts(bundle, result)
-            atomic_json(directory/'damage-receipts.json', receipts)
+            atomic_json(attempt/'damage-receipts.json', receipts)
             card = render_decision(answer, result['validation'], review_scope_label=detail['review_scope'])
             card += render_damage_receipts(receipts)
-            (directory/'answer.md').write_text(card, encoding='utf-8')
+            (attempt/'answer.md').write_text(card, encoding='utf-8')
             if is_brief(frame):
                 detail['player_choice'] = dict(first_step=answer['immediate_action'], costs=[],
                                                switch_conditions=[answer['switch_if']])
@@ -869,9 +955,15 @@ async def run(args):
         if evaluate_all or continue_course:
             detail['evaluation_continuity'] = continuity
             atomic_json(directory/'evaluation.json', detail)
-        if recovery and detail['status'] == 'completed':
+        if durable:
+            atomic_json(attempt/'step.json',detail)
+            if detail['status']=='completed':
+                review_job.publish_candidate(directory,attempt,manifest,manifest['steps'],bundle,detail)
+        elif recovery and detail['status'] == 'completed':
             atomic_json(directory/'sealed-step.json', detail)
         manifest['steps'].append(detail)
+        if durable:
+            review_job.snapshot(output/'manifest.json',manifest)
         if getattr(args,'progress',False):
             verdict = '已通过' if result['status']=='completed' else '未通过，'+str(result.get('error') or result['status'])
             print(f'  {verdict}；模型决策轮数 {result["model_calls"]}。',file=sys.stderr,flush=True)
@@ -881,9 +973,10 @@ async def run(args):
         end = sequence['end_seconds'] if sequence is not None else None
         (output/'review.md').write_text(render_map_review(manifest['steps'], end_seconds=end), encoding='utf-8')
         manifest['map_review'] = 'review.md'
-    atomic_json(output/'manifest.json',manifest)
+    (review_job.snapshot if durable else atomic_json)(output/'manifest.json',manifest)
+    complete=len(manifest['steps'])==len(frames) and all(s['status']=='completed' for s in manifest['steps'])
     if (personal_actions and not evaluate_all and not getattr(args,'decisions_only',False) and args.backend != 'probe'
-            and all(s['status'] == 'completed' for s in manifest['steps'])):
+            and complete):
         from lol_coach.execution_review import finish_execution_review
         from lol_coach.hero_sight import reviewed_heroes
         from lol_coach.personal_episode import personal_contact_index
@@ -899,10 +992,15 @@ async def run(args):
         await asyncio.to_thread(finish_execution_review, output, path_index, args, ping_index=ping_index,
                                 contact_index=contact_index, api_client=api_client, local_model=local_model)
     summary = {'output': str(output), 'statuses': [s['status'] for s in manifest['steps']]}
+    if job_mode=='repair':
+        summary.update(planned=len(frames),next_unwritten=(len(manifest['steps'])+1 if len(manifest['steps'])<len(frames)
+                and all(s['status']=='completed' for s in manifest['steps']) else None),scope='existing_originals')
     if (output/'player-review.md').is_file():
         summary['player_review'] = str(output/'player-review.md')
     print(json.dumps(summary))
-    return 0 if all(s['status'] in ('evidence_only','completed') for s in manifest['steps']) else 2
+    if job_mode=='repair':
+        return 0 if all(s['status']=='completed' for s in manifest['steps']) else 2
+    return 0 if len(manifest['steps'])==len(frames) and all(s['status'] in ('evidence_only','completed') for s in manifest['steps']) else 2
 
 
 def main():
@@ -939,6 +1037,7 @@ def main():
     parser.add_argument('--local-judge',action='store_true',help='Have a local file-bridge reviewer independently evaluate the complete card')
     parser.add_argument('--local-editor',action='store_true',help='Keep multi-field corrections on the host and independently recheck the entire result')
     parser.add_argument('--decisions-only',action='store_true',help='Seal the continuous decisions and run hindsight separately with finish_personal_review')
+    parser.add_argument('--durable-job',action='store_true',help='Keep the original inputs and independently restart an interrupted personal course in place')
     parser.add_argument('--personal-actions', action='store_true',
                         help='Compare continuing/changing the current action, then review actual execution')
     parser.add_argument('--evaluate-all', action='store_true',

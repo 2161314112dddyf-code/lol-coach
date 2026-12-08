@@ -184,7 +184,7 @@ def witnessed_player_instruction(witness, entry, finding, control):
     return '指令明确要求改点到该队友最近采样的一侧。队友与本人的同窗相对方位支持原句，走到哪里还要看下一拍。'
 
 
-def history_clause(text, *, initial_plan=False, cited_history=False):
+def history_clause(text, *, initial_plan=False, cited_history=False, colloquial=False):
     if cited_history:
         citation=re.search(r'上停建议是「[^「」]+」[。；;！？]?',text)
         if citation:
@@ -197,9 +197,13 @@ def history_clause(text, *, initial_plan=False, cited_history=False):
     if exact:
         return exact[0]
     for sentence in re.split(r'[。；;！？]',text):
-        for clause in re.split(r'[，,](?=(?:但|而|不过)?(?:本帧|此时|现在|这次|这一停))',sentence):
+        boundary=r'[，,](?=(?:但|而|不过)?(?:本帧|此时|现在|这次|这一停))'
+        if colloquial==3:
+            boundary=r'[，,](?=(?:但|而|不过)?(?:本帧|此时|现在|这次|这一停|之后本人|随后本人))'
+        for clause in re.split(boundary,sentence):
             clause=clause.strip('，, ')
-            if _HISTORY.match(clause):
+            if (_HISTORY.match(clause) or colloquial and re.match(r'(?:上一回|上回)(?:合)?(?:的)?(?:计划|建议|首选|要求|判断|叫你|让你)',clause)
+                    or colloquial in (2,3) and re.match(r'上一?(?:停|轮|回合|次|回)(?:曾|没有|并未|未)?(?:把|将|认为|判断|看到|看见|观测到)',clause)):
                 return clause
     return None
 
@@ -345,20 +349,31 @@ def observations(witness, text, actor=None):
         if key!=actor and not _mentions(h,text):
             continue
         label = f"{h['chinese']}({h['name']})"
+        if 'allied_wave_positions' in witness:
+            aliases='、'.join(sorted(champion_aliases(h['name'])))
+            rows[label+'英雄身份']=f'{aliases}都是这个英雄的名称。'
         side = '己方' if h['side']=='ally' else '敌方'
         rows[label+'阵营'] = side
         if h['name']=='MasterYi' and _mentions(h,text):
             rows[label+'名称'] = '无极剑圣，英雄名易，英文名 Master Yi。'
         vis = h['visibility']
+        current_state=witness.get('observer_states',{}).get(key)
+        named_visibility=witness.get('option_outcomes',0)>=6
         if vis:
-            rows[label+'可见状态'] = f"{'可见' if vis['visible'] else '不可见'}，记录时刻 {vis['at']:.2f} 秒。"
+            state='可见' if vis['visible'] else '不可见'
+            if not named_visibility:
+                rows[label+'可见状态']=f"{state}，记录时刻 {vis['at']:.2f} 秒。"
+            elif not current_state or re.search('上次|上停|最后|先前|此前|变化|转为|消失|露头',text):
+                field='过去的单次视野记录' if current_state else '可见状态'
+                rows[label+field]=f"{vis['at']:.2f}秒的本队视野记录中，{side}{label}{state}。"
         pos = h['last_position']
         if pos:
             rows[label+'位置采样'] = f"{pos['at']:.2f} 秒的采样，距暂停 {pos['age']:.2f} 秒。"
-        current_state=witness.get('observer_states',{}).get(key)
         if current_state:
-            rows[label+'暂停时本队视野查询']=(f"在{current_state['at']:.2f}秒暂停时，本队查询为"
-                    +('可见' if current_state['visible'] else '不可见')+'。视野状态与最近一次采样的时刻是两个信息。')
+            state='可见' if current_state['visible'] else '不可见'
+            rows[label+'暂停时本队视野查询']=(
+                f"{current_state['at']:.2f}秒暂停时，本队查询的对象是{side}{label}，{state}。玩家当时的镜头位置另需观察。"
+                if named_visibility else f"在{current_state['at']:.2f}秒暂停时，本队查询为{state}。视野状态与最近一次采样的时刻是两个信息。")
         if 'observer_states' in witness and pos:
             rows[label+'位置样点和主人']=(f"{pos['at']:.2f}秒，{h['chinese']}的位置是({pos['xz'][0]:g}, {pos['xz'][1]:g})，"
                                       f"距暂停{pos['age']:.2f}秒。这里只记录{h['chinese']}的位置。")
@@ -376,8 +391,15 @@ def observations(witness, text, actor=None):
             if projected:
                 rows[label+'条件推算'] = (f"只在本人走完原移动指令且{h['chinese']}留在采样点时，"
                                      f"终点间距 {projected['endpoint_gap']} 码，变化 {projected['delta']:+g} 码。")
-        elif pos:
+        elif pos and not (witness.get('option_outcomes') and (key==pairs.get('owner') or
+                pairs.get('current',{}).get(key,{}).get('fresh'))):
             rows[label+'相对位置'] = '缺少一秒内本人和该英雄同时采样的位置，当前相对方位、远近排序需画面确认。'
+    if 'allied_wave_positions' in witness and re.search('兵|线',text):
+        lanes={'上路':'top','中路':'mid','下路':'bot'}
+        for name,lane in lanes.items():
+            point=witness['allied_wave_positions'].get(lane)
+            if point and (name in text or not any(n in text for n in lanes)):
+                rows[name+'己方小兵']=f"距本人最近的本队小兵样点在{point['unit_at']:.2f}秒，位置{tuple(point['xz'])}，与{point['player_at']:.2f}秒本人的样点相距{point['gap']:g}码。这是可以走近或停下观察的目标。"
     mentioned=[h for key,h in witness['heroes'].items() if _mentions(h,text)
                or ('observer_states' in witness and key==actor)]
     for a,b in combinations(mentioned,2):
@@ -389,7 +411,14 @@ def observations(witness, text, actor=None):
         gap=bearing(pa['xz'],pb['xz'])['gap']
         rows[a['chinese']+'与'+b['chinese']+'间距']=(
             f"两人位置采样分别在{pa['at']:.2f}秒与{pb['at']:.2f}秒，相距{gap}码。是否在交战或愿意接应须另证。")
-    if witness['route'] and re.search('指令|方向|走|改向|撤退|折返|移动',text):
+    if witness.get('sampled_orders') and re.search('命令|指令|改向|改为向|改点|点向',text):
+        for which,order in witness['sampled_orders'].items():
+            rows[which+'最近的本人实际移动命令']=(f"{order['at']:.2f}秒本人发出的移动命令，首段朝{order['first']}，"
+                                         f"终点在起点的{order['goal']}方。只能据此比较指令，实际位移另取位置样点。")
+            if order['first']=='重合':
+                rows[which+'最近的本人实际移动命令']=f"{order['at']:.2f}秒本人的指令路径各点重合，没有行进方向。是否停步或按过停止键仍需其他观察。"
+    if witness['route'] and (re.search('指令|方向|走|改向|撤退|折返|移动',text) or
+                             'sampled_orders' in witness and '命令' in text):
         r=witness['route']
         rows['原指令'] = (f"暂停前 {r['age']:.2f} 秒的移动指令，首段向{r['first']}，"
                       f"总终点向{r['goal']}。新的点击可改变路线。")
@@ -528,6 +557,12 @@ def mechanical_edits(witness, lines):
             value=clean_player_field(witness,value)
             if value!=original:
                 reasons.append('根据本人对局名单核对英雄名称，课堂只保留给玩家的讲解。')
+        if witness.get('option_outcomes',0)>=5:
+            from .position_observations import correct_reported_order
+            corrected=correct_reported_order(witness['sampled_orders'],value)
+            if corrected!=value:
+                value=corrected
+                reasons.append('本人最后一条实际移动指令的方向可以从带时刻的路径重算。')
         if 'observer_states' in witness:
             from .position_observations import dated_player_displacement, ground_direction_to_visible_target
             located=ground_direction_to_visible_target(witness,dated_player_displacement(witness,value))

@@ -6,6 +6,36 @@ from .lane_opportunity import _sample_gap
 from .lane_opportunities import FAR_RADIUS
 
 
+def clarify_partner_target(frame,text):
+    """Keep a contingent engage, naming the same opponent that both players would have to reach."""
+    from .relative_positions import champion_aliases
+    duo=_duo(frame)
+    own=frame['decision']['player_entity_id']
+    if not duo or own not in (duo['support'],duo['carry']):
+        return text
+    partner=duo['carry'] if own==duo['support'] else duo['support']
+    lineup={row['entity_id']:row for row in frame['lineup']}
+    if partner not in lineup:
+        return text
+    aliases=sorted(champion_aliases(lineup[partner]['champion']),key=len,reverse=True)
+    pattern=re.compile('('+ '|'.join(re.escape(name) for name in aliases)+r')\s*(?:能|可以)(?:及时)?跟上(?=(?:时|后)?[，,])',re.I)
+    def clarify(match):
+        premise=re.split(r'[。；;！？\n]',text[:match.start()])[-1]
+        if not re.search('只有|如果|一旦|若',premise):
+            return match[0]
+        targets=[]
+        for hero in lineup.values():
+            if hero['relation']!='enemy':
+                continue
+            names=[n for n in champion_aliases(hero['champion']) if n.casefold() in premise.casefold()]
+            if names:
+                targets.append(max(names,key=len))
+        if len(targets)!=1:
+            return match[0]
+        return f'你也看见{match[1]}能对同一个目标{targets[0]}出手'
+    return pattern.sub(clarify,text)
+
+
 def lane_follow_geometry(frame, positions):
     roles = _duo(frame)
     actor = frame['decision']['player_entity_id']

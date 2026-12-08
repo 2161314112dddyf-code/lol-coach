@@ -103,8 +103,9 @@ def _verify_tools(bundle, result):
     return receipts
 
 
-def _verify_author(directory, row, result, frame, generator_factory, *, verify_inputs=False):
+def _verify_author(directory, row, result, frame, generator_factory, *, verify_inputs=False, edit_directory=None):
     from .local_decision_edit import apply_frame_edits
+    edits_dir=edit_directory or directory
     paths = sorted(directory.glob('provider-stage-*.json'))
     start_ns = (directory.parent/'session-header.json').stat().st_mtime_ns
     if any(p.resolve().parent!=directory.resolve() or p.stat().st_mtime_ns < start_ns for p in paths):
@@ -190,11 +191,11 @@ def _verify_author(directory, row, result, frame, generator_factory, *, verify_i
                     raise ValueError('逐句修订和当前重放结果不符。')
             elif call in pending_edits:
                 edits += 1
-                if (directory/f'decision-edit-{edits:02}.json').is_file():
+                if (edits_dir/f'decision-edit-{edits:02}.json').is_file():
                     from .autonomous_review import verify_edit
-                    revision = verify_edit(directory,edits,frame,before,result['trace'],call)
+                    revision = verify_edit(edits_dir,edits,frame,before,result['trace'],call)
                 else:
-                    edit_request, revision = _exchange(directory/'editor_exchange',edits)
+                    edit_request, revision = _exchange(edits_dir/'editor_exchange',edits)
                     packet = json.loads(edit_request['messages'][1]['content'])
                     if packet['rejected_answer'] != before or packet['frame'] != frame:
                         raise ValueError('编辑引用了其他答卷或冻结帧。')

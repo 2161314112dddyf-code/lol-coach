@@ -24,6 +24,10 @@ def available_sentences(witness,subjects):
             name=h['chinese']
             wording='能看到' if query['visible'] else '看不到'
             phrases[('vision',actor)]=f"暂停时，你们{wording}{name}。"
+            previous=witness.get('previous_team_visibility',{}).get(actor)
+            if previous and previous['visible']!=query['visible']:
+                old='能看到' if previous['visible'] else '看不到'
+                phrases[('vision_change',actor)]=f"{previous['at']:.2f}秒暂停时你们{old}{name}，这次暂停时你们{wording}{name}。"
         if pos and (h['side']=='ally' or query):
             name=h['chinese']
             phrases[('position',actor)]=(f"{name}最近一次位置记录在{pos['at']:.2f}秒，"

@@ -173,6 +173,10 @@ def write_player_review(session, output=None):
         else:
             before = _before(answer, detailed, brief_update=brief_update, invite_choice=invite,
                              first_invitation=first_focus)
+        if manifest.get('job_sha256'):
+            from .position_observations import player_map_wording
+            from .teaching_phase import player_switch_action
+            before=[player_map_wording(frame,player_switch_action(line,answer.get('options',[]))) for line in before]
         title = '' if invite else question['goal']
         chapters.append((directory, step, seal, detailed, title, before, linked))
         if detailed:
