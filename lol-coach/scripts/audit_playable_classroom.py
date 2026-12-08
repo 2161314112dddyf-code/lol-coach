@@ -13,7 +13,7 @@ from urllib.request import Request, urlopen
 import wave
 
 from lol_coach import classroom_narration, classroom_view, classroom_voice
-from lol_coach.file_model_bridge import atomic_json
+from lol_coach.file_model_bridge import atomic_json, file_sha256
 from scripts.audit_course_run import audit
 from scripts.render_classroom_audio import teaching_excerpt
 
@@ -81,6 +81,41 @@ def _matching_editions(chapter, lesson, review):
         if expected == actual and sha256(script.encode()).hexdigest() == chapter['oral_sha256']:
             matches.add(edition)
     return matches
+
+
+def verify_local_narration(session, root, engine):
+    """Prove the complete track matches this lesson, without a replay or a browser."""
+    summary = classroom_view.session_summary(session)
+    fingerprint = file_sha256(session/'manifest.json')
+    binding_path = root/'course-binding.json'
+    binding_hash = file_sha256(binding_path)
+    binding = json.loads(binding_path.read_bytes())
+    require(binding.get('edition') == 'complete_review', '需要包含完整事后讲评的音轨')
+    directory = classroom_narration.track(root, engine, summary, fingerprint, session)
+    require(directory is not None, '音轨与指定课程、引擎或讲义版本不符')
+    timeline = json.loads((directory/'timeline.json').read_bytes())
+    edition = classroom_narration.edition_sha256(session)
+    captions = (directory/'course.vtt').read_text(encoding='utf-8-sig')
+    with (directory/'course.wav').open('rb') as stream:
+        audio_hash, pcm_count = _verify_media(stream, timeline, captions, edition)
+    chapters = timeline['chapters']
+    phases = Counter()
+    for chapter in chapters:
+        step = chapter['step']
+        lesson = classroom_view.step_detail(session, step)['lesson']
+        review = classroom_view.step_review(session, step)
+        require('complete_review' in _matching_editions(chapter, lesson, review),
+                f'第 {step} 停语音与正式课堂文字不符')
+        phases.update(cue['phase'] for cue in chapter['cues'])
+    require(len(chapters) == summary['coverage']['total'] == summary['coverage']['available']
+            and chapters and pcm_count == sum(phases.values()), '章节或逐句声音摘要不完整')
+    require(file_sha256(binding_path) == binding_hash and file_sha256(session/'manifest.json') == fingerprint
+            and classroom_narration.track(root, engine, summary, fingerprint, session) == directory,
+            '核验期间课程或音轨发生变化')
+    return dict(schema='course-narration-audit/v1', engine=engine, chapters=len(chapters),
+                phase_cues=dict(phases), verified_pcm_cues=pcm_count, verified_vtt_cues=sum(phases.values()),
+                seconds=timeline['duration'], audio_sha256=audio_hash, binding_sha256=binding_hash,
+                manifest_sha256=fingerprint)
 
 
 def verify(session, port):

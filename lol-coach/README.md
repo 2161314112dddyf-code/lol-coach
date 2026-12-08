@@ -38,8 +38,10 @@ $py = 'data/private/agent_study_current/mcp-env/Scripts/python.exe'
 将打印的 `sequence.json` 路径赋给 `$sequence`。正式入口用 DeepSeek 写课，在本机调用 Ollama 的 `qwen3:4b-instruct` 独立核对。首次安装审稿权重可运行 `ollama pull qwen3:4b-instruct`。整张讲义和工具回执留在本机。每次修订后，程序从头核对同一张讲义。只有审核通过才把本停建议带到下一停。新课全部讲完后，程序还会自动逐停回放审核记录，核对首稿确由同一组输入生成、前后停点承接正确、该讲的事后窗口全部讲过。整局验收结果保存在新会话的 `release-audit.json`。
 
 ```powershell
-& $py -X utf8 -m scripts.review_match --replay $replay --game-log $log --sequence $sequence --serve
+& $py -X utf8 -m scripts.review_match --replay $replay --game-log $log --sequence $sequence
 ```
+
+默认命令在整局讲义审核通过后生成本机自然语音、逐句字幕和章节时间轴。程序逐句对照正式课文、WAV 音频采样和 VTT 字幕，写出 `narration-audit.json` 才交付。加 `--serve` 会打开课堂，加 `--text-only` 可以明确选择只生成文字。神经语音使用本机 IndexTTS-2.5、参考音色和 CUDA，Windows 系统音色可用 `--voice-engine system` 选择。
 
 如果中途退出，把命令打印的课程目录赋给 `$session`。下次用同一场回放、同一份日志和选点序列恢复。已签收的停点保留原件。未签收的停点先在本机重跑工具，逐段匹配保存的 DeepSeek 回包，只有尚缺的写作阶段才发起新请求。若请求发出后电脑关机、回包尚未保存，计费以服务商记录为准。
 
@@ -61,14 +63,15 @@ $py = 'data/private/agent_study_current/mcp-env/Scripts/python.exe'
 & $py -m scripts.audit_fresh_course $session $sequence --require autonomous-course
 ```
 
-将已完成会话的目录赋给 `$session`，可独立复查正式通过的题数，或用本机 IndexTTS 生成整套课堂的语音。语音环境需要安装回放核验依赖 `zstandard==0.25.0` 和 `xxhash==3.6.0`。下例将音频、字幕与游戏时刻写入一个新目录。
+### 只有已封存的讲义时恢复语音
+
+将整局课程目录赋给 `$session`。以下命令读取已保存的课程，在本机配音。有了课程目录，即使没有原始回放、游戏日志或云端密钥也能运行。正常复盘入口也调用同一发布程序。已有音轨会逐句复验，重新配音时可复用本机语句缓存。如果配音失败，讲义仍在，可以重跑同一条命令。
 
 ```powershell
-& $py -X utf8 -m scripts.audit_course_run $session
-$audio = 'data/private/course-audio-' + (New-Guid)
-& 'data/private/local_voice/env/Scripts/python.exe' -X utf8 -m scripts.render_classroom_audio $session $audio --engine neural --with-review
-& $py -X utf8 -m scripts.run_classroom $session --narration $audio --model-api --open-browser --port 0
+& $py -X utf8 -m scripts.publish_classroom_audio $session
 ```
+
+命令打印已通过验收的音轨目录。可加 `--engine system` 使用 Windows 语音，或加 `--output $audio` 指定独立目录。用 `scripts.run_classroom $session --narration $audio --local-answers --open-browser --port 0` 打开这套课。没有原始回放时，小地图使用课程已经保存的暂停点。已有旧音轨会保留，讲义或音色改变后可另存新版本。
 
 若已封存整局决策而尚缺事后讲义，可单独运行下列命令。每题最多查看暂停后的 30 秒，遇到下一停点会提前截断。DeepSeek 只收到当时的建议和去标识的短窗动作，生成的讲解还会由另一次请求逐条核对。相同命令可续跑。将 `api` 改成 `local` 可完全离线按实际记录生成对照。两种方式均将逐点结果写入 `execution-review.md`，并把学生整局讲义写入 `player-review.md`。
 

@@ -286,8 +286,16 @@ def latest_narrated_course(private, team, role):
     releases=(private/'reasoning_sessions').glob('personal-*/release-audit.json')
     for release in sorted(releases,key=lambda p:p.stat().st_mtime_ns,reverse=True):
         session=release.parent
-        audio=private/(session.name+'-audio')
-        if not (audio/'course-binding.json').is_file():
+        base=private/(session.name+'-audio')
+        candidates=[]
+        for directory in [base, *sorted(private.glob(base.name+'-*'))]:
+            try:
+                binding=json.loads((directory/'course-binding.json').read_bytes())
+                if isinstance(binding,dict) and binding.get('edition')=='complete_review':
+                    candidates.append(directory)
+            except (OSError,ValueError):
+                continue
+        if not candidates:
             continue
         try:
             audit=json.loads(release.read_bytes())
@@ -299,8 +307,11 @@ def latest_narrated_course(private, team, role):
                     or not summary['stops'] or len(summary['stops'])!=audit['planned']):
                 continue
             fingerprint=file_sha256(session/'manifest.json')
-            if any(classroom_narration.track(audio,engine,summary,fingerprint,session) for engine in ('neural','system')):
-                return session,audio
+            candidates.sort(key=lambda p:not (p/'narration-audit.json').is_file())
+            for engine in ('neural','system'):
+                for audio in candidates:
+                    if classroom_narration.track(audio,engine,summary,fingerprint,session):
+                        return session,audio
         except (OSError,KeyError,TypeError,ValueError):
             continue
     return None
@@ -326,7 +337,7 @@ def main():
         if selected:
             args.session,args.narration=selected
         elif not (args.session/'manifest.json').is_file():
-            parser.error('本机还没有这个位置的可播放课堂。先用 scripts.review_match 加 --serve 生成一局。')
+            parser.error('本机还没有这个位置的可播放课堂。用 scripts.review_match 生成一局，或用 scripts.publish_classroom_audio 给已有讲义配音。')
     model_api_factory = None
     if args.model_api:
         from lol_coach.model_api import ModelAPI

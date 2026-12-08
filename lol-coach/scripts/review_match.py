@@ -4,9 +4,11 @@ from pathlib import Path
 import subprocess
 import sys
 from uuid import uuid4
+import wave
 
 from lol_coach.file_model_bridge import ROOT
 from lol_coach.review_subject import load_review_subject
+from scripts.publish_classroom_audio import publish
 
 
 def finish_job(py,session,sequence,replay):
@@ -50,8 +52,9 @@ def main():
     parser.add_argument('--review-model', default='qwen3:4b-instruct', help='Installed local model for independent review')
     parser.add_argument('--local-judge',action='store_true',help='Use the local file bridge to review full cards and hindsight')
     parser.add_argument('--local-editor',action='store_true',help='Use a separate local editor and reviewer, and require consecutive sealed stops')
-    parser.add_argument('--serve', action='store_true', help='Build synchronized narration and open the classroom after the review')
-    parser.add_argument('--voice-engine',choices=('neural','system'),default='neural',help='Local classroom narration with --serve')
+    parser.add_argument('--serve', action='store_true', help='Also open the classroom after the review')
+    parser.add_argument('--voice-engine', choices=('neural','system'), default='neural', help='Local narration engine')
+    parser.add_argument('--text-only', action='store_true', help='Finish with a text classroom and skip narration')
     args = parser.parse_args()
     if bool(args.revalidate_from) != bool(args.source_header_sha256):
         parser.error('--revalidate-from 和 --source-header-sha256 需一起使用。')
@@ -107,19 +110,22 @@ def main():
                              *(['--resume-from', args.resume_from] if args.resume_from else []),
                              *(['--revalidate-from', args.revalidate_from, '--source-header-sha256',args.source_header_sha256]
                                if args.revalidate_from else []), *(['--durable-job'] if fresh else [])]
-    if args.resume_job:
-        result=finish_job(py,session,sequence,replay)
+    if args.resume_job and (session/'execution-course.json').is_file():
+        print('读取已封存讲义，直接重新核验整局。', flush=True)
+        status=0
+    elif args.resume_job:
+        status=finish_job(py,session,sequence,replay).returncode
     else:
-        result=subprocess.run(command,cwd=ROOT)
-        if result.returncode and fresh and (session/'session-header.json').is_file() and (session/'job.json').is_file():
-            result=finish_job(py,session,sequence,replay)
-    if result.returncode:
+        status=subprocess.run(command,cwd=ROOT).returncode
+        if status and fresh and (session/'session-header.json').is_file() and (session/'job.json').is_file():
+            status=finish_job(py,session,sequence,replay).returncode
+    if status:
         print(f'课程未完成，请查看已保存的逐题结果。\n{session}', file=sys.stderr)
         if not (args.serve and (session/'manifest.json').is_file() and
                 any(s['status']=='completed' for s in read_json(session/'manifest.json')['steps'])):
-            return result.returncode
+            return status
         print('课堂将打开已通过的停点，页首显示可看数量。',file=sys.stderr)
-    if not result.returncode:
+    if not status:
         release=([*py,'scripts.audit_fresh_course',session,sequence,'--require','autonomous-course',
                   '--output',session/'release-audit.json'] if fresh else
                  [*py,'scripts.audit_course_run',session,'--require-course'])
@@ -127,32 +133,21 @@ def main():
         if verified.returncode:
             print(f'整局复验未通过，逐停记录保存在 {session}',file=sys.stderr)
             return verified.returncode
+    narration=[]
+    if not status and not args.text_only:
+        try:
+            target, report = publish(session, args.voice_engine)
+        except (OSError, ValueError, KeyError, TypeError, EOFError, wave.Error, subprocess.CalledProcessError) as exc:
+            print(f'文字课已封存。配音未交付。{exc}\n'
+                  f'只恢复本机配音可运行 python -m scripts.publish_classroom_audio "{session}" '
+                  f'--engine {args.voice_engine}', file=sys.stderr)
+            return 2
+        print(f'整局语音已核验，{report["chapters"]} 章，{report["verified_vtt_cues"]} 句字幕。\n{target}', flush=True)
+        narration=['--narration',target]
     if args.serve:
-        narration=[]
-        if not result.returncode:
-            target=private/(run+'-audio')
-            if target.exists():
-                from lol_coach import classroom_narration, classroom_view
-                from lol_coach.file_model_bridge import file_sha256
-                bound=classroom_narration.track(target,args.voice_engine,classroom_view.session_summary(session),
-                                                 file_sha256(session/'manifest.json'),session)
-                if not bound or read_json(target/'course-binding.json').get('edition')!='complete_review':
-                    print(f'已有音轨与当前整局讲评或所选音色不符，原件在 {target}。',file=sys.stderr)
-                    return 2
-            else:
-                voice_env=private/'local_voice'/'env'
-                voice_python=next((p for p in (voice_env/'Scripts/python.exe',voice_env/'bin/python')
-                                   if p.is_file()),Path(sys.executable)) if args.voice_engine=='neural' else Path(sys.executable)
-                render=subprocess.run([voice_python,'-X','utf8','-m','scripts.render_classroom_audio',
-                                       session,target,'--with-review','--engine',args.voice_engine,
-                                       '--clip-cache',private/'local_voice'/'course-clips.sqlite'],cwd=ROOT)
-                if render.returncode:
-                    print(f'文字课已保存在 {session}。本次语音生成失败。',file=sys.stderr)
-                    return render.returncode
-            narration=['--narration',target]
         served = subprocess.run([*py,'scripts.run_classroom',session,'--replay',replay,'--port','0',
                                  *narration,'--open-browser','--model-api'],cwd=ROOT)
-        return served.returncode or result.returncode
+        return served.returncode or status
     return 0
 
 

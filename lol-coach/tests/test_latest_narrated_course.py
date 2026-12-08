@@ -15,7 +15,7 @@ def test_newest_complete_player_course_must_have_matching_audio_and_role(tmp_pat
         os.utime(report,(order,order))
         audio=tmp_path/(folder.name+'-audio')
         audio.mkdir()
-        (audio/'course-binding.json').write_text('{}')
+        (audio/'course-binding.json').write_text('{"edition":"complete_review"}')
         rows[folder]=dict(team=team,role=role,stops=[1,2,3],voice=voice)
         return folder,audio
     candidate('older',1)
@@ -29,3 +29,9 @@ def test_newest_complete_player_course_must_have_matching_audio_and_role(tmp_pat
                         lambda audio,engine,summary,sha,session: audio if summary['voice'] and engine=='neural' else None)
     assert run_classroom.latest_narrated_course(tmp_path,'blue','support')==valid
     assert run_classroom.latest_narrated_course(tmp_path,'red','jungle') is None
+    session,old=valid
+    (old/'course-binding.json').write_text('{"edition":"teaching_excerpt"}')
+    new=tmp_path/(old.name+'-neural-new')
+    new.mkdir()
+    (new/'course-binding.json').write_text('{"edition":"complete_review"}')
+    assert run_classroom.latest_narrated_course(tmp_path,'blue','support')==(session,new)
