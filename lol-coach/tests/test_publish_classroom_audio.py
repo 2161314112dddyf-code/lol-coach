@@ -39,7 +39,7 @@ def test_headless_publication_verifies_full_text_pcm_recovery_and_changed_editio
     assert second!=first and (first/'system/course.wav').read_bytes()==old
     assert updated['audio_sha256']!=receipt['audio_sha256']
     assert publication.publish(session,'system')==(second,updated) and len(rendered)==2
-    (second/'system/course.vtt').write_text('WEBVTT\n旧字幕')
+    (second/'system/course.vtt').write_text('WEBVTT\n旧字幕',encoding='utf-8')
     with pytest.raises(ValueError,match='音轨'):
         publication.publish(session,'system',output=second)
     monkeypatch.setattr(publication,'audit',lambda _:dict(course_complete=False))
