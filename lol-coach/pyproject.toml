@@ -23,3 +23,16 @@ lol_coach = ["profiles/*.json", "web_classroom/*.html", "web_classroom/*.css", "
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 160
+
+[tool.ruff.lint]
+# CI blocks on real errors (undefined names, syntax) only; the broader
+# rule families below are advisory because the research scripts predate them.
+select = ["F", "E9"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["F401", "F811"]
+
