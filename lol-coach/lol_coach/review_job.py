@@ -283,7 +283,7 @@ class RetryEditor:
 def retry_editor(primary,findings,attempt,port,timeout):
     from .review_model import LocalReviewModel
     editor=primary
-    if int(attempt.name)>=3 and primary.model!='qwen3:8b':
+    if int(attempt.name)>=3 and primary.model!='qwen3:8b' and not primary.model.startswith('deepseek:'):
         alternate=LocalReviewModel('qwen3:8b',port,timeout,recover_service=True)
         try:
             alternate.identity()

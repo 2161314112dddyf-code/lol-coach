@@ -36,7 +36,21 @@ def finish_job(py,session,sequence,replay):
     return result
 
 
+def stop_children_on_terminate():
+    """Let a terminated run stop its writer instead of leaving it holding the course lock.
+
+    SIGTERM ends Python without unwinding, so subprocess.run never stops the child it is
+    waiting for. As KeyboardInterrupt it does, the same way it already does for Ctrl+C.
+    """
+    import signal
+
+    def stop(signum, frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, stop)
+
+
 def main():
+    stop_children_on_terminate()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--replay', type=Path, required=True)
     parser.add_argument('--game-log', type=Path, required=True)
@@ -49,7 +63,7 @@ def main():
     restart.add_argument('--revalidate-from', type=Path, help='Recheck a pinned original prefix before continuing on updated code')
     restart.add_argument('--resume-job',type=Path,help='Continue this same durable course, including its original paid first drafts')
     parser.add_argument('--source-header-sha256', help='Required with --revalidate-from')
-    parser.add_argument('--review-model', default='qwen3:4b-instruct', help='Installed local model for independent review')
+    parser.add_argument('--review-model', default='qwen3:4b-instruct', help='Installed local Ollama model for independent review, or deepseek:<model> to review through the DeepSeek API')
     parser.add_argument('--local-judge',action='store_true',help='Use the local file bridge to review full cards and hindsight')
     parser.add_argument('--local-editor',action='store_true',help='Use a separate local editor and reviewer, and require consecutive sealed stops')
     parser.add_argument('--serve', action='store_true', help='Also open the classroom after the review')

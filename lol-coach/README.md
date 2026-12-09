@@ -41,6 +41,8 @@ $py = 'data/private/agent_study_current/mcp-env/Scripts/python.exe'
 & $py -X utf8 -m scripts.review_match --replay $replay --game-log $log --sequence $sequence
 ```
 
+没有装 Ollama 或显卡时，可以把独立审稿也交给 DeepSeek：在上面两条命令里都加 `--review-model deepseek:deepseek-flash`。审稿沿用同一套提示词和逐句校验，只是请求发往 DeepSeek，所以整张讲义和本停证据会离开本机，审稿与写稿也是同一家模型，独立性弱于本机审稿。审稿的 token 逐条记在课程目录的 `reviewer-usage.jsonl`。2026-12-09 实测一停写稿约 5.4 万、审稿约 3.4 万 token。默认仍是本机 `qwen3:4b-instruct`。[取舍记录](docs/ARCHITECTURE_DECISIONS.md) · [本次优化需求](docs/OPTIMIZATION_TASK_20261209.md)
+
 默认命令在整局讲义审核通过后生成本机自然语音、逐句字幕和章节时间轴。程序逐句对照正式课文、WAV 音频采样和 VTT 字幕，写出 `narration-audit.json` 才交付。加 `--serve` 会打开课堂，加 `--text-only` 可以明确选择只生成文字。神经语音使用本机 IndexTTS-2.5、参考音色和 CUDA，Windows 系统音色可用 `--voice-engine system` 选择。
 
 如果中途退出，把命令打印的课程目录赋给 `$session`。下次用同一场回放、同一份日志和选点序列恢复。已签收的停点保留原件。未签收的停点先在本机重跑工具，逐段匹配保存的 DeepSeek 回包，只有尚缺的写作阶段才发起新请求。若请求发出后电脑关机、回包尚未保存，计费以服务商记录为准。
@@ -87,7 +89,7 @@ $py = 'data/private/agent_study_current/mcp-env/Scripts/python.exe'
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\configure_deepseek.ps1
 ```
 
-首次配置后，可以运行 `.\.venv\Scripts\python.exe -m scripts.check_deepseek`。它用一道虚构题验证真实鉴权、模型回答和引用编号，并显示服务端返回的用量。随后就可以到课堂问自己的对局。
+首次配置后，可以运行 `.\.venv\Scripts\python.exe -m scripts.check_deepseek`（需先按下文安装依赖，至少包含 `zstandard`）。它用一道虚构题验证真实鉴权、模型回答和引用编号，并显示服务端返回的用量。随后就可以到课堂问自己的对局。
 
 在蓝方 02:47 可以问“我现在能用 W 跳到大嘴吗？”程序会从这一停取两项依据，潘森和大嘴的采样间距约 909 码，该版本 W 标注射程 600 码。具体游戏问题按主题发送所需事实。若要纠正原讲义，请用引号选出那句原话；程序在本机核对原句和错误，纠错接口仅发送这一句和直接相关的事实。先前对话、昵称和整张讲义留在本机。课堂也可以直接解释已封存的首选、备选和改选条件。[打开这一停](http://127.0.0.1:8787/?step=3)
 

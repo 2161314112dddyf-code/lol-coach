@@ -80,7 +80,7 @@ def _allied_births(raw, at_seconds, observer_team_id):
             or not number(at_seconds) or not 0 <= at_seconds <= info['metadata']['gameLength'] / 1000):
         raise ValueError('invalid_wave_clock_scope')
     births = {lane: [] for lane in LANE_NAMES.values()}
-    for packet in packets(raw):
+    for packet in packets(raw, streams=(1,), opcodes=(0x456,)):
         if packet['stream'] != 1 or packet['opcode'] != 0x456 or packet['time'] > at_seconds:
             continue
         origin = minion_birth(packet['payload'])

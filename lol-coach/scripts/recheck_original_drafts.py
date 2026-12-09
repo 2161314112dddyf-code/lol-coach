@@ -11,7 +11,7 @@ from lol_coach.decision_contract import validate_decision
 from lol_coach.file_model_bridge import ROOT, atomic_json
 from lol_coach.reasoning_frame import digest
 from lol_coach.reasoning_runner import run_reasoning
-from lol_coach.review_model import LocalReviewModel
+from lol_coach.review_model import review_model_for
 from lol_coach.round_tools import round_call
 
 
@@ -111,7 +111,7 @@ def main():
     if not out.is_relative_to(base) or out==base:
         parser.error('实测回执须保存在本机 data/private 下的新目录。')
     out.mkdir(parents=True,exist_ok=False)
-    model=None if args.contract_only else LocalReviewModel(args.review_model,recover_service=True)
+    model=None if args.contract_only else review_model_for(args.review_model,recover_service=True)
     controls = None
     if model:
         from lol_coach.autonomous_review import qualify

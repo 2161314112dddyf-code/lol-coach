@@ -38,10 +38,10 @@ def main():
     local_model = None
     if policy:
         from lol_coach.autonomous_review import POLICY, qualified_controls
-        from lol_coach.review_model import LocalReviewModel
+        from lol_coach.review_model import review_model_for
         if args.backend!='api' or args.local_judge or policy.get('method')!=POLICY:
             raise ValueError('自动签收的课程须沿用封存时的自动审稿策略。')
-        local_model = LocalReviewModel(policy['model'], timeout=args.timeout,recover_service=True)
+        local_model = review_model_for(policy['model'], timeout=args.timeout,recover_service=True)
         if policy!={'method':POLICY,**local_model.identity()} or not qualified_controls(manifest.get('reviewer_controls'),policy):
             raise ValueError('本机模型或启动自检与封存课程不符。')
     source = json.loads(args.sequence.read_bytes())
@@ -85,6 +85,10 @@ def main():
             client.private_source_markers = (source['source_sha256'],str(source['match']),args.replay.name,
                                              'r3dlog.txt','xwechat_files','WeGameApps')
         factory = None
+    if local_model is not None:
+        from lol_coach.review_model import bind_reviewer
+        bind_reviewer(local_model,session,(source['source_sha256'],str(source['match']),args.replay.name,
+                                           'r3dlog.txt','xwechat_files','WeGameApps'))
     from lol_coach.review_job import locked_job
     with locked_job(session) if manifest.get('job_sha256') else nullcontext():
         finish_execution_review(session,index,args,generator_factory=factory,ping_index=build_ping_index(raw),contact_index=contacts,

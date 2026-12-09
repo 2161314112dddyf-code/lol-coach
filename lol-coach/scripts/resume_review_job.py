@@ -4,7 +4,7 @@ import asyncio
 from pathlib import Path
 
 from lol_coach import review_job
-from lol_coach.review_model import LocalReviewModel
+from lol_coach.review_model import bind_reviewer, review_model_for
 from scripts.run_review_agent import run_frozen
 
 
@@ -18,7 +18,9 @@ async def resume(session, *, write, timeout):
                 baseline=False,subject_replay=None,lane_replay=None,decisions_only=True,
                 progress=True,timeout=timeout)
         subject=header['verified_subject']
-        reviewer=LocalReviewModel(args.review_model,args.port,timeout,recover_service=True)
+        reviewer=review_model_for(args.review_model,args.port,timeout,recover_service=True)
+        bind_reviewer(reviewer,session,(subject['replay_sha256'],str(subject['match_id']),
+                                        'r3dlog.txt','xwechat_files','WeGameApps'))
         writer=None
         if write and any(not (session/f'{i:02}'/'sealed-step.json').is_file() for i in range(1,len(frames)+1)):
             from lol_coach.model_api import ModelAPI

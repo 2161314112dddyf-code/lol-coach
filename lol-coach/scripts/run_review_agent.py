@@ -573,8 +573,8 @@ async def run(args):
                   and not getattr(args, 'local_judge', False))
     local_model = None
     if autonomous:
-        from lol_coach.review_model import LocalReviewModel
-        local_model = LocalReviewModel(getattr(args,'review_model','qwen3:4b-instruct'), args.port, args.timeout,recover_service=True)
+        from lol_coach.review_model import review_model_for
+        local_model = review_model_for(getattr(args,'review_model','qwen3:4b-instruct'), args.port, args.timeout,recover_service=True)
     evaluate_all = getattr(args, 'evaluate_all', False)
     local_edits = getattr(args, 'local_editor', False)
     if local_edits and not (personal_actions and args.backend=='api' and getattr(args,'local_judge',False)):
@@ -626,6 +626,9 @@ async def run(args):
         if frames[0]['frame']['task']['continuity_status']['status'] != 'linked':
             raise ValueError('previous_decision_not_admissible: '+frames[0]['audit']['round_chain']['reason'])
     output = new_directory(args.output)
+    if local_model is not None:
+        from lol_coach.review_model import bind_reviewer
+        bind_reviewer(local_model, output, api_client.private_source_markers if api_client is not None else ())
     if getattr(args,'durable_job',False):
         from lol_coach.review_job import locked_job
         if not autonomous or not sequence or resume_requested(args) or previous is not None:
@@ -1033,7 +1036,7 @@ def main():
     parser.add_argument('--continue-on-error',action='store_true',help='Review later stops from fresh evidence after a failed stop')
     parser.add_argument('--progress', action='store_true', help='Show the current game clock and acceptance as the course runs')
     parser.add_argument('--backend', choices=['probe','file','ollama','api'], default='probe')
-    parser.add_argument('--review-model',default='qwen3:4b-instruct',help='Installed offline Ollama model for automatic review')
+    parser.add_argument('--review-model',default='qwen3:4b-instruct',help='Installed offline Ollama model for automatic review, or deepseek:<model> for the DeepSeek API')
     parser.add_argument('--local-judge',action='store_true',help='Have a local file-bridge reviewer independently evaluate the complete card')
     parser.add_argument('--local-editor',action='store_true',help='Keep multi-field corrections on the host and independently recheck the entire result')
     parser.add_argument('--decisions-only',action='store_true',help='Seal the continuous decisions and run hindsight separately with finish_personal_review')
