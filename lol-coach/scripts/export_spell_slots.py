@@ -14,6 +14,7 @@ from export_replay_state import ACTORS
 from export_replay_ten import load_reviewed, reference
 from export_skill_ranks import STEMS
 from verify_world_collection import SPELL_GROUPS
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def main():
@@ -26,7 +27,7 @@ def main():
     directory.mkdir(parents=True, exist_ok=True)
     summaries = []
     for stem in STEMS:
-        source = Path('C:/Users/21613/Documents/League of Legends/Replays')/(stem+'.rofl')
+        source = Path(REPLAY_DIR)/(stem+'.rofl')
         digest = reference(source)['sha256']
         version, _, footer = read_metadata(source.read_bytes())
         actors = ACTORS[digest]

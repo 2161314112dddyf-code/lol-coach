@@ -9,11 +9,12 @@ sys.path.insert(0, str(ROOT))
 from lol_coach.replay_state import decode_payload, inverse_table
 from export_replay_ten import load_reviewed, reference
 from check_replay_semantics import read
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def main():
     refs = {}
-    source = Path('C:/Users/21613/Documents/League of Legends/Replays/HN1-11360086609.rofl')
+    source = Path(REPLAY_DIR / 'HN1-11360086609.rofl')
     refs['replay'] = reference(source)
     state = read('data/private/replay_state/HN1-11360086609.json', refs)
     if state['source_sha256'] != refs['replay']['sha256']:

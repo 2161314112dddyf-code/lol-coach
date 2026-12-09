@@ -1,5 +1,5 @@
 """Fresh-source verification of accepted live counters and separate cache matches."""
-import json,hashlib,sys,struct
+import json,sys,struct
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
@@ -7,9 +7,10 @@ from export_replay_ten import load_reviewed,reference
 from lol_coach.inventory_live import decode_snapshot
 from lol_coach.compound_inventory import decode_inventory
 from lol_coach.replay_fields import read_metadata
+from lol_coach.local_paths import REPLAY_DIR
 
 def main():
-    source=Path('C:/Users/21613/Documents/League of Legends/Replays/HN1-11360086609.rofl')
+    source=Path(REPLAY_DIR / 'HN1-11360086609.rofl')
     ref=reference(source);version,*_=read_metadata(source.read_bytes());f,*_,deps=load_reviewed(ROOT.parent)
     live=[];cached=[];relationships=[]
     for p in f.packets(source):

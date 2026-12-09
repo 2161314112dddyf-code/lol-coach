@@ -1,7 +1,6 @@
 """Real-output verification and CLI rejection checks for the ten-category export."""
 import hashlib
 import json
-import math
 from pathlib import Path
 import subprocess
 import sys

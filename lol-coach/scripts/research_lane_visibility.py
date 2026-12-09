@@ -17,6 +17,7 @@ from lol_coach.replay_fields import read_metadata
 from lol_coach.replay_vision import decode_payload, event_key, visibility_at
 from export_replay_ten import load_reviewed, reference
 from export_skill_ranks import STEMS
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def write_new(path, value):
@@ -207,7 +208,7 @@ def main():
     dependencies['research_lane_visibility.py'] = reference(Path(__file__))
     summaries = []
     for stem in STEMS:
-        source = Path('C:/Users/21613/Documents/League of Legends/Replays')/(stem+'.rofl')
+        source = Path(REPLAY_DIR)/(stem+'.rofl')
         bundle = build(source, framer, dependencies)
         write_new(output/(stem+'.json'), bundle)
         summaries.append(bundle['summary'])

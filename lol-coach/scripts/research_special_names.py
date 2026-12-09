@@ -10,6 +10,7 @@ sys.path.insert(0,str(ROOT))
 from scripts.export_replay_ten import load_reviewed,reference
 from scripts.research_object_name_patterns import shape
 from lol_coach.http import save_json
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def objects(value):
@@ -40,7 +41,7 @@ def main():
             word=f'Nexus_T{team}_{h}_0' if kind==2 else f'Barracks_T{team}_L1_{h}_0'
             words.add(word)
     patterns=[(w,rev,pattern(w[::-1] if rev else w)) for w in sorted(words) for rev in (False,True)]
-    replay=Path(r'C:\Users\21613\Documents\League of Legends\Replays\HN1-11360086609.rofl')
+    replay=Path(REPLAY_DIR / 'HN1-11360086609.rofl')
     framer,_,_,deps=load_reviewed(ROOT.parent);matches=[]
     for p in framer.packets(replay):
         if p['time']!=0:continue

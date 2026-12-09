@@ -44,7 +44,7 @@
 在项目目录执行：
 
 ```powershell
-.venv/Scripts/python.exe scripts/export_turret_state.py --replay 'C:/Users/21613/Documents/League of Legends/Replays/HN1-11360086609.rofl' --output data/private/turret_state/HN1-11360086609.json
+.venv/Scripts/python.exe scripts/export_turret_state.py --replay 'C:/Users/<user>/Documents/League of Legends/Replays/HN1-11360086609.rofl' --output data/private/turret_state/HN1-11360086609.json
 .venv/Scripts/python.exe scripts/verify_turret_state.py
 .venv/Scripts/python.exe scripts/research_object_sources.py --offline
 .venv/Scripts/python.exe scripts/build_information_catalog.py --catalog-only

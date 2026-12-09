@@ -2,7 +2,7 @@
 
 Positive countdown anchors remain hypotheses. SAT alone is never acceptance.
 """
-import json,struct,sys
+import json,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT.parent/'vendor/reverse-tools'))

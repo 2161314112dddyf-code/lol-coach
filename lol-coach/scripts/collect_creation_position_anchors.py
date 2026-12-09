@@ -6,6 +6,7 @@ sys.path.insert(0,str(ROOT))
 from export_replay_ten import load_reviewed
 from export_skill_ranks import STEMS
 from lol_coach.neutral_identity import stationary_position
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def main():
@@ -14,7 +15,7 @@ def main():
     f,*_=load_reviewed(ROOT.parent);anchors=[]
     for stem in STEMS:
         by={(r['stream'],r['chunk'],r['param']):r for r in names if r['replay']==stem}
-        for p in f.packets(Path('C:/Users/21613/Documents/League of Legends/Replays')/(stem+'.rofl')):
+        for p in f.packets(Path(REPLAY_DIR)/(stem+'.rofl')):
             if p['opcode']!=0x37d:continue
             r=by.get((p['stream'],p['chunk'],p['param']))
             if not r or abs(r['time']-p['time'])>.001 or p['offset']<r['offset']:continue

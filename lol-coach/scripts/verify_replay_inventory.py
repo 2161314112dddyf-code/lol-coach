@@ -5,13 +5,14 @@ import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from export_replay_inventory import ROOT,build
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def main():
     output=ROOT/'data/private/replay_inventory';output.mkdir(parents=True,exist_ok=True)
     rows=[]
     for name in ('11360086609','11363048522','11363093470','11372643015'):
-        source=Path('C:/Users/21613/Documents/League of Legends/Replays')/f'HN1-{name}.rofl'
+        source=Path(REPLAY_DIR)/f'HN1-{name}.rofl'
         result=build(source)
         path=output/(source.stem+'.json')
         path.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf8')

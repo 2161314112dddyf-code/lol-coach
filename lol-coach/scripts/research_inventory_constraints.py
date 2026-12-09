@@ -14,9 +14,10 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'))
 from export_replay_ten import load_reviewed
 from research_item_byte_model import ITEMS
+from lol_coach.local_paths import REPLAY_DIR
 
 CATALOG=ROOT/'data/research/inventory_sources/raw/bcd7100b7f6c336f585fccaa28324b9d676bf1b2932ae3bb79ee56b5775c47d6.bin'
-SOURCE=Path('C:/Users/21613/Documents/League of Legends/Replays/HN1-11360086609.rofl')
+SOURCE=Path(REPLAY_DIR / 'HN1-11360086609.rofl')
 
 
 def leb(n):

@@ -14,6 +14,7 @@ from lol_coach.replay_extensions import inventory_checkpoint, attribute_group, c
 from scripts.export_replay_state import ACTORS
 from scripts.export_replay_ten import load_reviewed, reference
 from scripts.verify_structure_evidence import STEMS
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def source_packet(p):
@@ -26,7 +27,7 @@ def main():
     framer, _, _, dependencies = load_reviewed(ROOT.parent)
     inverse = inverse_table(); reports = []; map_signatures = []; profile = checkpoint_profile()
     for stem in STEMS:
-        replay = Path('C:/Users/21613/Documents/League of Legends/Replays')/(stem+'.rofl')
+        replay = Path(REPLAY_DIR)/(stem+'.rofl')
         ref = reference(replay); heroes = set(ACTORS[ref['sha256']])
         version, metadata, stats = read_metadata(replay.read_bytes())
         packets = sorted(framer.packets(replay), key=lambda p:(p['time'], 0 if p['stream']==2 else 1,p['chunk'],p['offset']))

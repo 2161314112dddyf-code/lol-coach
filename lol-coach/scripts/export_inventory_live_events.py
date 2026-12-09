@@ -10,12 +10,13 @@ from lol_coach.inventory_use import decode_use
 from lol_coach.replay_fields import read_metadata
 from export_replay_ten import load_reviewed, reference
 from export_skill_ranks import STEMS
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def main():
     f,*_,deps=load_reviewed(ROOT.parent);summaries=[]
     for stem in STEMS:
-        source=Path('C:/Users/21613/Documents/League of Legends/Replays')/(stem+'.rofl')
+        source=Path(REPLAY_DIR)/(stem+'.rofl')
         ref=reference(source);version,*_=read_metadata(source.read_bytes())
         rows=[];rejected=[]
         for p in f.packets(source):

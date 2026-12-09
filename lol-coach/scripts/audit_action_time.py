@@ -11,7 +11,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from lol_coach.travel_validation import freeze_predictions, evaluate_predictions, digest
+from lol_coach.travel_validation import freeze_predictions, evaluate_predictions
 
 STEMS = ['HN1-11360086609', 'HN1-11363048522', 'HN1-11363093470', 'HN1-11372643015']
 VERSION = '16.20.824.8524'

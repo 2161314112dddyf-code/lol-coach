@@ -8,7 +8,6 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT),str(ROOT/'scripts')]
 from lol_coach.http import save_json
 from lol_coach.spell_activity import leb128, load_profile as spell_profile
-from lol_coach.replay_state import inverse_table
 from scripts.export_replay_ten import load_reviewed, reference
 
 

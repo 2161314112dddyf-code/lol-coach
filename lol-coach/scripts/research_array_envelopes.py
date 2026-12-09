@@ -7,6 +7,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from export_replay_ten import load_reviewed, reference
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def length_bytes(total, start, tail):
@@ -26,7 +27,7 @@ def length_bytes(total, start, tail):
 
 def main():
     framer,*_ = load_reviewed(ROOT.parent)
-    source = Path('C:/Users/21613/Documents/League of Legends/Replays/HN1-11360086609.rofl')
+    source = Path(REPLAY_DIR / 'HN1-11360086609.rofl')
     groups = defaultdict(list)
     for p in framer.packets(source):
         if p['payload']:

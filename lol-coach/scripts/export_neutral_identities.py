@@ -9,6 +9,7 @@ from lol_coach.neutral_identity import decode_model, stationary_position
 from lol_coach.replay_fields import read_metadata
 from export_replay_ten import load_reviewed,reference
 from export_skill_ranks import STEMS
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def main():
@@ -21,7 +22,7 @@ def main():
     if relic['name']!='HA_AP_HealthRelic':raise ValueError('Relic source mismatch')
     records.add('Characters/HA_AP_HealthRelic')
     for stem in STEMS:
-        source=Path('C:/Users/21613/Documents/League of Legends/Replays')/(stem+'.rofl')
+        source=Path(REPLAY_DIR)/(stem+'.rofl')
         ref=reference(source);version,*_=read_metadata(source.read_bytes());identities={};names=[];positions=[];rejected=[];checks=[]
         for p in f.packets(source):
             actor=hex(p['param'])

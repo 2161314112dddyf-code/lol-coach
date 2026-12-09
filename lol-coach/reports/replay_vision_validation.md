@@ -69,8 +69,8 @@
 在 `D:/1/yxlm/lol-coach`：
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\export_replay_vision.py --replay "C:\Users\21613\Documents\League of Legends\Replays\HN1-11360086609.rofl" --output data\private\replay_vision\HN1-11360086609.json
-.\.venv\Scripts\python.exe scripts\export_replay_vision.py --replay "C:\Users\21613\Documents\League of Legends\Replays\HN1-11360086609.rofl" --output data\private\replay_vision\HN1-11360086609-team200-at41_1.json --at 41.1 --team 200 --state data\private\replay_state\HN1-11360086609.json
+.\.venv\Scripts\python.exe scripts\export_replay_vision.py --replay "C:\Users\<user>\Documents\League of Legends\Replays\HN1-11360086609.rofl" --output data\private\replay_vision\HN1-11360086609.json
+.\.venv\Scripts\python.exe scripts\export_replay_vision.py --replay "C:\Users\<user>\Documents\League of Legends\Replays\HN1-11360086609.rofl" --output data\private\replay_vision\HN1-11360086609-team200-at41_1.json --at 41.1 --team 200 --state data\private\replay_state\HN1-11360086609.json
 .\.venv\Scripts\python.exe scripts\verify_replay_vision.py
 .\.venv\Scripts\python.exe scripts\research_vision_pairs.py
 ```

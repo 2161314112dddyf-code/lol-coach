@@ -10,12 +10,13 @@ sys.path.insert(0,str(ROOT))
 from export_replay_ten import load_reviewed,reference
 from export_skill_ranks import STEMS
 from research_neutral_strings import compatible,reorder
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def main():
     f,*_=load_reviewed(ROOT.parent);rows=[];sources=[]
     for stem in STEMS:
-        p=Path('C:/Users/21613/Documents/League of Legends/Replays')/(stem+'.rofl')
+        p=Path(REPLAY_DIR)/(stem+'.rofl')
         sources.append(reference(p))
         for r in f.packets(p):
             if r['opcode']==0x1f3:rows.append({**r,'replay':stem,'payload':r['payload'].hex()})

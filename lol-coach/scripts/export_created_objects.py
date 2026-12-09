@@ -8,12 +8,13 @@ from lol_coach.created_object import decode_creation
 from lol_coach.replay_fields import read_metadata
 from export_replay_ten import load_reviewed,reference
 from export_skill_ranks import STEMS
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def main():
     f,*_,deps=load_reviewed(ROOT.parent);summaries=[]
     for stem in STEMS:
-        source=Path('C:/Users/21613/Documents/League of Legends/Replays')/(stem+'.rofl')
+        source=Path(REPLAY_DIR)/(stem+'.rofl')
         ref=reference(source);version,*_=read_metadata(source.read_bytes());events=[];rejected=[];by={};checks=[]
         for p in f.packets(source):
             if p['opcode']!=0x1f3:continue

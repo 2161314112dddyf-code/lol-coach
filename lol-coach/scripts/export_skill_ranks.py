@@ -11,6 +11,7 @@ from lol_coach.skill_ranks import decode_payload
 from lol_coach.replay_fields import read_metadata
 from export_replay_state import ACTORS
 from export_replay_ten import load_reviewed, reference
+from lol_coach.local_paths import REPLAY_DIR
 
 STEMS = ('HN1-11360086609', 'HN1-11363048522', 'HN1-11363093470', 'HN1-11372643015')
 
@@ -23,7 +24,7 @@ def main():
     directory.mkdir(parents=True, exist_ok=True)
     results = []
     for stem in STEMS:
-        source = Path('C:/Users/21613/Documents/League of Legends/Replays')/(stem+'.rofl')
+        source = Path(REPLAY_DIR)/(stem+'.rofl')
         raw = source.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
         version, _, _ = read_metadata(raw)

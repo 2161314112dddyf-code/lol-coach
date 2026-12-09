@@ -7,7 +7,6 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'scripts'))
 from research_spell_hashes import elf
 from research_inventory_constraints import leb,compatible,extend
-from lol_coach.replay_fields import read_metadata
 
 
 def main():

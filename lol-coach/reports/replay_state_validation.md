@@ -46,7 +46,7 @@
 在 D:/1/yxlm/lol-coach：
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\export_replay_state.py --replay "C:\Users\21613\Documents\League of Legends\Replays\HN1-11360086609.rofl" --output data\private\replay_state\HN1-11360086609.json
+.\.venv\Scripts\python.exe scripts\export_replay_state.py --replay "C:\Users\<user>\Documents\League of Legends\Replays\HN1-11360086609.rofl" --output data\private\replay_state\HN1-11360086609.json
 .\.venv\Scripts\python.exe scripts\verify_replay_state.py
 .\.venv\Scripts\python.exe -m pytest -q --basetemp=.test-tmp-state --junitxml=reports/pytest-replay-state.xml
 ```

@@ -13,8 +13,9 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 from export_replay_ten import load_reviewed
+from lol_coach.local_paths import REPLAY_DIR
 
-REPLAYS = Path('C:/Users/21613/Documents/League of Legends/Replays')
+REPLAYS = Path(REPLAY_DIR)
 SOURCES = {
     'HN1-11363048522': '1c17e0bb43b2629bf73972ddac9c53782abc1c2c32fca2d039c024e6c004aca3',
     'HN1-11360086609': 'c08c6f1a4a87f1670a6156c6badfca15a21aa13c74eaa18dff5efdc26b94e7e0',

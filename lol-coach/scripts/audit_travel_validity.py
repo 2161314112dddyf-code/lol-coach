@@ -4,7 +4,6 @@ No model calls, forecast refitting, or gameplay arrival claims. Local files only
 """
 import argparse
 from collections import Counter, defaultdict
-from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
 import json

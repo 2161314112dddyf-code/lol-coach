@@ -1,6 +1,4 @@
 """Execute real-corpus comparisons; no assertions of external/game-UI review."""
-from collections import Counter
-import hashlib
 import json
 import math
 from pathlib import Path
@@ -10,10 +8,11 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'))
 from export_replay_state import build
 from lol_coach.replay_state import prefix_state
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def main():
-    replay_dir=Path('C:/Users/21613/Documents/League of Legends/Replays')
+    replay_dir=Path(REPLAY_DIR)
     output_dir=ROOT/'data/private/replay_state'
     output_dir.mkdir(exist_ok=True)
     bundles={}

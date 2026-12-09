@@ -12,10 +12,11 @@ from lol_coach.replay_fields import read_metadata
 from lol_coach.turret_identity import decode_name,load_profile,prefix_state
 from scripts.export_replay_ten import load_reviewed,reference
 from scripts.export_turret_state import build
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def main():
-    directory=Path(r'C:\Users\21613\Documents\League of Legends\Replays')
+    directory=Path(REPLAY_DIR)
     stems=['HN1-11360086609','HN1-11363048522','HN1-11363093470','HN1-11372643015']
     before=[reference(directory/(stem+'.rofl')) for stem in stems]
     full=json.loads((ROOT/'data/private/turret_state'/f'{stems[0]}.json').read_text())

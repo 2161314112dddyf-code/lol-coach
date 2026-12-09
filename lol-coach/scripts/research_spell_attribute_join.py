@@ -1,5 +1,5 @@
 """Cross-field calibration hypotheses using simultaneous raw keyframes."""
-import collections,json,struct,sys,bisect
+import json,struct,sys,bisect
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
@@ -7,10 +7,11 @@ from export_replay_ten import load_reviewed
 from lol_coach.replay_state import decode_payload
 from lol_coach.replay_extensions import attribute_group
 from lol_coach.spell_state_fields import decode_fields
+from lol_coach.local_paths import REPLAY_DIR
 
 def main():
     f,*_=load_reviewed(ROOT.parent);attributes={};states=[]
-    source=Path('C:/Users/21613/Documents/League of Legends/Replays/HN1-11360086609.rofl')
+    source=Path(REPLAY_DIR / 'HN1-11360086609.rofl')
     for p in f.packets(source):
         if p['stream']!=2:continue
         if p['opcode']==0x3df:

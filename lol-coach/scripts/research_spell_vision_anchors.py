@@ -10,6 +10,7 @@ sys.path.insert(0,str(ROOT))
 from lol_coach.replay_fields import read_metadata
 from export_replay_state import ACTORS
 from export_replay_ten import load_reviewed
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def ref(p):
@@ -19,7 +20,7 @@ def ref(p):
 
 def main():
     framer,_,_,dependencies=load_reviewed(ROOT.parent)
-    folder=Path('C:/Users/21613/Documents/League of Legends/Replays')
+    folder=Path(REPLAY_DIR)
     games=[];short=[]
     for name in ('11360086609','11363048522','11363093470','11372643015'):
         source=folder/f'HN1-{name}.rofl';raw=source.read_bytes();sha=hashlib.sha256(raw).hexdigest()

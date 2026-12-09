@@ -12,6 +12,7 @@ from lol_coach.replay_fields import read_metadata
 from export_replay_ten import load_reviewed, reference
 from export_skill_ranks import STEMS
 from check_replay_semantics import read
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def bijection_probe(pairs, transform):
@@ -42,7 +43,7 @@ def main():
     directory.mkdir(parents=True, exist_ok=True)
     summaries = []
     for stem in STEMS:
-        source = Path('C:/Users/21613/Documents/League of Legends/Replays')/(stem+'.rofl')
+        source = Path(REPLAY_DIR)/(stem+'.rofl')
         refs[stem] = reference(source)
         version, _, _ = read_metadata(source.read_bytes())
         rows, rejected = [], []

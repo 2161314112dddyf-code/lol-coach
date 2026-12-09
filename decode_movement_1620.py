@@ -14,8 +14,8 @@ import struct
 from probe_packets import SOURCE as ORIGINAL, packets
 
 SOURCES = [ORIGINAL,
-           Path(r'C:\Users\21613\Documents\League of Legends\Replays\HN1-11363048522.rofl'),
-           Path(r'C:\Users\21613\Documents\League of Legends\Replays\HN1-11363093470.rofl')]
+           Path(Path.home() / 'Documents' / 'League of Legends' / 'Replays' / 'HN1-11363048522.rofl'),
+           Path(Path.home() / 'Documents' / 'League of Legends' / 'Replays' / 'HN1-11363093470.rofl')]
 MAP_ORIGIN_HYPOTHESIS = (7358, 7412)
 
 

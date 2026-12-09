@@ -12,7 +12,7 @@ from pathlib import Path
 
 import zstandard
 
-SOURCE = Path(r'C:\Users\21613\Desktop\HN1-11360086609.rofl')
+SOURCE = Path(Path.home() / 'Desktop' / 'HN1-11360086609.rofl')
 
 
 def packets(source=SOURCE):

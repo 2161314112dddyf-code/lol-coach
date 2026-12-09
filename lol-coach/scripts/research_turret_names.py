@@ -1,6 +1,4 @@
 """Fit two string layouts from static tower names; preserve the third as unknown."""
-import collections
-import hashlib
 import json
 from pathlib import Path
 import sys
@@ -10,6 +8,7 @@ sys.path.insert(0,str(ROOT))
 from scripts.export_replay_ten import load_reviewed,reference
 from scripts.research_object_name_patterns import shape
 from lol_coach.http import save_json
+from lol_coach.local_paths import REPLAY_DIR
 
 MAP_SHA='240de083663f446ffbb9a35ec44849df773522b5d936acecaf9e1d97412b8830'
 
@@ -44,7 +43,7 @@ def main():
                     map_reference_position=u['transform'][3][:3],
                     explicit_reference_team=u.get('Team',{}).get('Team'),
                     position_default_in_reference='Position' not in lane))
-    replay=Path(r'C:\Users\21613\Documents\League of Legends\Replays\HN1-11360086609.rofl')
+    replay=Path(REPLAY_DIR / 'HN1-11360086609.rofl')
     framer,_,_,deps=load_reviewed(ROOT.parent)
     packets=[p for p in framer.packets(replay) if p['opcode']==0xd8]
     # Calibration on initial records except held-out 0x32, plus a later example of 0x31.

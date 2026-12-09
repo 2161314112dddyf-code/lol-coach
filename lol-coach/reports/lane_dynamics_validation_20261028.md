@@ -65,7 +65,7 @@
 在`D:/1/yxlm/lol-coach`运行；输出目录/文件必须是新的：
 
 ```powershell
-.venv/Scripts/python.exe scripts/export_lane_dynamics.py export --replay "C:/Users/21613/Documents/League of Legends/Replays/HN1-11360086609.rofl" --identities data/private/replay_completion/HN1-11360086609-lane-identities.json --output data/private/lane_next
+.venv/Scripts/python.exe scripts/export_lane_dynamics.py export --replay "C:/Users/<user>/Documents/League of Legends/Replays/HN1-11360086609.rofl" --identities data/private/replay_completion/HN1-11360086609-lane-identities.json --output data/private/lane_next
 .venv/Scripts/python.exe scripts/export_lane_dynamics.py query --bundle data/private/lane_next/evidence.json --at 293 --observer-team 100 --output data/private/lane_next/team100_293.json
 .venv/Scripts/python.exe -m pytest -q --basetemp data/private/test_tmp_lane_next
 ```

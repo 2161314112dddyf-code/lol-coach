@@ -16,7 +16,7 @@ def main():
     aa=np.arange(256)[:,None,None];bb=np.arange(256)[None,:,None]
     inputs=(((xs+aa)&255)^bb)
     states=json.loads((ROOT/'data/private/replay_targets/HN1-11360086609-state-fields.json').read_text())['events']
-    anchors=[r for r in states if r['entity_id']=='0x40000035' and r['source']['stream']==2 and r['slot']['index']==4 and r['numeric_fields'][0]['wire_hex']]
+    _anchors=[r for r in states if r['entity_id']=='0x40000035' and r['source']['stream']==2 and r['slot']['index']==4 and r['numeric_fields'][0]['wire_hex']]
     rows=[];seen=set();tested=0
     for offset in doc['offsets']:
         t=np.array(doc['tables'][str(offset)],dtype=np.int32);inv=np.argsort(t)

@@ -1,5 +1,4 @@
 """Verify saved real exports and derive the bounded level codebook evidence."""
-from collections import Counter
 import hashlib
 import json
 from pathlib import Path

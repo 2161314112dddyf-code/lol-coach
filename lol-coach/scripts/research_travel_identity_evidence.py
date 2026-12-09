@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 from export_replay_ten import load_reviewed
 from lol_coach.replay_fields import read_metadata, VERSION
 from lol_coach.spell_activity import decode_activity, load_profile
+from lol_coach.local_paths import REPLAY_DIR
 
 STEMS = ('HN1-11360086609','HN1-11363048522','HN1-11363093470','HN1-11372643015')
 
@@ -112,7 +113,7 @@ def main():
         dependencies[str((ROOT/path).resolve())]=sha(ROOT/path)
     patterns=candidate_patterns(profile); all_packets={}; bundles={}; results=[]
     for stem in STEMS:
-        source=Path('C:/Users/21613/Documents/League of Legends/Replays')/(stem+'.rofl')
+        source=Path(REPLAY_DIR)/(stem+'.rofl')
         dependencies[str(source)]=sha(source)
         raw=source.read_bytes();version,metadata,stats=read_metadata(raw)
         ten=tracked(ROOT/f'data/private/replay_ten/{stem}.json')

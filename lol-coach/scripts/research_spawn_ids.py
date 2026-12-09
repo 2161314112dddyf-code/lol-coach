@@ -10,12 +10,13 @@ sys.path[:0]=[str(ROOT),str(ROOT.parent/'vendor/reverse-tools')]
 from scripts.export_replay_ten import load_reviewed,reference
 from lol_coach.http import save_json
 import z3
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--bits',type=int,choices=[16,32],default=32)
     args=parser.parse_args();bits=args.bits
-    replay=Path(r'C:\Users\21613\Documents\League of Legends\Replays\HN1-11360086609.rofl')
+    replay=Path(REPLAY_DIR / 'HN1-11360086609.rofl')
     world=json.loads((ROOT/'data/private/world_objects/HN1-11360086609.json').read_text())
     framer,_,_,_=load_reviewed(ROOT.parent);packets=list(framer.packets(replay))
     ps=[p for p in packets if p['opcode']==0x10a and p['stream']==1]

@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT/'scripts')]
 from export_replay_ten import load_reviewed
 from lol_coach.replay_fields import read_metadata
+from lol_coach.local_paths import REPLAY_DIR
 
 REPLAYS = {
     '11360086609': 'c08c6f1a4a87f1670a6156c6badfca15a21aa13c74eaa18dff5efdc26b94e7e0',
@@ -60,7 +61,7 @@ def main():
     sources = dict(refs)
     replays = []
     for game_id, digest in REPLAYS.items():
-        path = Path('C:/Users/21613/Documents/League of Legends/Replays')/f'HN1-{game_id}.rofl'
+        path = Path(REPLAY_DIR)/f'HN1-{game_id}.rofl'
         raw, ref = checked_read(path,digest);sources[path.name]=ref
         version, _, _ = read_metadata(raw)
         counts = Counter();selected = {}

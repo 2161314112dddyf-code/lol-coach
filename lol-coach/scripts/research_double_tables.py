@@ -2,6 +2,7 @@
 import json,struct
 from pathlib import Path
 import numpy as np
+from lol_coach.local_paths import GAME_DIR
 ROOT=Path(__file__).resolve().parents[1]
 
 
@@ -11,7 +12,7 @@ def swap(x):return ((x&85)<<1)|((x>>1)&85)
 
 def main():
     doc=json.loads((ROOT/'data/private/replay_completion/windows_permutations.json').read_text())
-    raw=Path('D:/WeGameApps/英雄联盟/Game/League of Legends.exe').read_bytes()
+    raw=Path(GAME_DIR / 'League of Legends.exe').read_bytes()
     import hashlib
     if hashlib.sha256(raw).hexdigest()!=doc['sha256']:raise ValueError('Client changed')
     xs=np.array([0xb9,0x0f,0xf6,0xc0],dtype=np.int32);ys=np.array([0,0x70,0xa0,0x41],dtype=np.int32)

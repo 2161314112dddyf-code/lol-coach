@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.export_replay_ten import load_reviewed, reference
 from lol_coach.http import save_json
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def shape(value):
@@ -41,7 +42,7 @@ def main():
                     if len(word) >= 5:
                         dictionary[shape(word)].add(word)
                         dictionary[shape(word.lower())].add(word.lower())
-    replay = Path(r'C:\Users\21613\Documents\League of Legends\Replays\HN1-11360086609.rofl')
+    replay = Path(REPLAY_DIR / 'HN1-11360086609.rofl')
     framer, _, _, dependencies = load_reviewed(ROOT.parent)
     props = []
     scanned = []

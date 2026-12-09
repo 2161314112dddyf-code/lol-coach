@@ -7,10 +7,11 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from lol_coach.compound_inventory import decode_inventory, unpack_array, ENCODING_TABLE
+from lol_coach.compound_inventory import decode_inventory, ENCODING_TABLE
 from lol_coach.replay_fields import read_metadata
 from export_replay_ten import load_reviewed, reference
 from export_skill_ranks import STEMS
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def main():
@@ -20,7 +21,7 @@ def main():
     summaries = []
     length_pairs = {}
     for stem in STEMS:
-        source = Path('C:/Users/21613/Documents/League of Legends/Replays')/(stem+'.rofl')
+        source = Path(REPLAY_DIR)/(stem+'.rofl')
         ref = reference(source)
         version, _, _ = read_metadata(source.read_bytes())
         rows, rejected = [], []

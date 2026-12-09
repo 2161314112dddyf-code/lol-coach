@@ -7,16 +7,17 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from lol_coach.spell_targets import decode_target, DISCOVERY_SHA256, HERO_CODES, candidate_anchors
+from lol_coach.spell_targets import decode_target, DISCOVERY_SHA256
 from lol_coach.spell_activity import decode_activity, load_profile
 from lol_coach.replay_fields import read_metadata
 from export_replay_ten import load_reviewed, reference
 from check_replay_semantics import read
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def main():
     refs = {}
-    source = Path('C:/Users/21613/Documents/League of Legends/Replays/HN1-11360086609.rofl')
+    source = Path(REPLAY_DIR / 'HN1-11360086609.rofl')
     refs['replay'] = reference(source)
     if refs['replay']['sha256'] != DISCOVERY_SHA256:
         raise ValueError('Unexpected replay')

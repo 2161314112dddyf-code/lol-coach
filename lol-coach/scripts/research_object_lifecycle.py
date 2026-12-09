@@ -5,11 +5,12 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from export_replay_ten import load_reviewed,reference
 from lol_coach.replay_state import decode_payload,floating,inverse_table
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def main():
     folder=ROOT/'data/private/replay_completion';stem='HN1-11360086609'
-    source=Path('C:/Users/21613/Documents/League of Legends/Replays')/(stem+'.rofl');ref=reference(source)
+    source=Path(REPLAY_DIR)/(stem+'.rofl');ref=reference(source)
     f,*_=load_reviewed(ROOT.parent);created=json.loads((folder/(stem+'-created-objects.json')).read_text())
     if created['source']!=ref:raise ValueError('Creation source mismatch')
     ids={int(r['entity_id'],16):r['identity']['model_name']for r in created['events']}

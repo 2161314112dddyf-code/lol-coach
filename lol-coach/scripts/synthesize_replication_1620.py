@@ -8,11 +8,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/'scripts'), str(ROOT.parent/'vendor/reverse-tools')]
 from export_replay_ten import load_reviewed
 import z3
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def main():
     fr, _, _, _ = load_reviewed(ROOT.parent)
-    source=Path('C:/Users/21613/Documents/League of Legends/Replays/HN1-11360086609.rofl')
+    source=Path(REPLAY_DIR / 'HN1-11360086609.rofl')
     distributions=collections.defaultdict(collections.Counter)
     for p in fr.packets(source):
         d=p['payload']

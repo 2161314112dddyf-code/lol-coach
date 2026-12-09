@@ -14,6 +14,7 @@ from lol_coach.spell_activity import decode_activity,load_profile,prefix_events
 from lol_coach.replay_fields import read_metadata
 from export_replay_state import ACTORS
 from export_replay_ten import load_reviewed
+from lol_coach.local_paths import REPLAY_DIR
 
 SPELL_GROUPS=[
  [['ApheliosCalibrumQ','ApheliosSeverumQ','ApheliosGravitumQ','ApheliosInfernumQ','ApheliosCrescendumQ'],['ApheliosW'],[],['ApheliosR']],
@@ -34,7 +35,7 @@ def read(path):return json.loads((ROOT/path).read_text(encoding='utf8'))
 def main():
     framer,_,_,_=load_reviewed(ROOT.parent);profile=load_profile();corpus=[];tail_checks=0
     for stem in ('HN1-11360086609','HN1-11363048522','HN1-11363093470','HN1-11372643015'):
-        source=Path('C:/Users/21613/Documents/League of Legends/Replays')/(stem+'.rofl')
+        source=Path(REPLAY_DIR)/(stem+'.rofl')
         digest=hashlib.sha256(source.read_bytes()).hexdigest()
         sync=read(Path('data/private/inventory_sync')/(stem+'.json'))
         activity=read(Path('data/private/spell_activity')/(stem+'.json'))
@@ -66,7 +67,7 @@ def main():
             named_activities=len(activity['events']),unresolved_activity_packets=len(activity['unresolved']),
             item_sync_packets=len(sync['events']),prefix_checks=3,source_unchanged=True))
     full=read(Path('data/private/spell_activity/HN1-11360086609.json'))
-    _,_,footer=read_metadata((Path('C:/Users/21613/Documents/League of Legends/Replays')/'HN1-11360086609.rofl').read_bytes())
+    _,_,footer=read_metadata((Path(REPLAY_DIR)/'HN1-11360086609.rofl').read_bytes())
     comparisons=[]
     for i,(stat,groups) in enumerate(zip(footer,SPELL_GROUPS)):
         counts=Counter(e['spell_name'] for e in full['events'] if e['entity_id']==hex(0x40000034+i))

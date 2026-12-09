@@ -5,6 +5,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
 from scripts.export_replay_ten import load_reviewed
 from lol_coach.replay_container import packets,container_info
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def main():
@@ -12,7 +13,7 @@ def main():
     if not out.is_relative_to((ROOT/'data/private').resolve()):raise ValueError('Private output required')
     out.mkdir(parents=True,exist_ok=False);_,decoder,inverse,deps=load_reviewed(ROOT.parent);jobs=[]
     for stem in ('HN1-11372643015','HN1-11404040952'):
-        path=Path('C:/Users/21613/Documents/League of Legends/Replays')/(stem+'.rofl');raw=path.read_bytes();sha=hashlib.sha256(raw).hexdigest()
+        path=Path(REPLAY_DIR)/(stem+'.rofl');raw=path.read_bytes();sha=hashlib.sha256(raw).hexdigest()
         info=container_info(raw);stats=json.loads(info['metadata'].get('statsJson','[]'))
         roster=[{k:r[k] for k in ('SKIN','TEAM','CHAMPION_NAME') if k in r} for r in stats]
         names={str(r.get('SKIN',r.get('CHAMPION_NAME',''))) for r in stats}-{''}

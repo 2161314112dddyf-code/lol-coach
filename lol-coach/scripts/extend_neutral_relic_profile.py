@@ -5,6 +5,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from export_replay_ten import load_reviewed,reference
 from research_neutral_strings import compatible,reorder
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def main():
@@ -12,7 +13,7 @@ def main():
     static=ROOT/'data/research/world_sources/raw/796314255a582977e917bb59d8d6dbfdcd9c1f1f839e9efdde14bda7e037526c.bin'
     config=json.loads(static.read_text());name='HA_AP_HealthRelic';key='Characters/'+name
     if config[key]['name']!=name:raise ValueError('Static relic name mismatch')
-    f,*_=load_reviewed(ROOT.parent);source=Path('C:/Users/21613/Documents/League of Legends/Replays/HN1-11360086609.rofl')
+    f,*_=load_reviewed(ROOT.parent);source=Path(REPLAY_DIR / 'HN1-11360086609.rofl')
     anchors=[];covered=set()
     for row in f.packets(source):
         if row['opcode']!=0x2df:continue

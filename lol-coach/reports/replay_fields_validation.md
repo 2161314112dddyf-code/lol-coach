@@ -41,7 +41,7 @@
 在 D:/1/yxlm/lol-coach 执行：
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\extract_replay_fields.py --replay 'C:/Users/21613/Documents/League of Legends/Replays/HN1-11363048522.rofl' --output data/private/replay_fields/HN1-11363048522.json
+.\.venv\Scripts\python.exe scripts\extract_replay_fields.py --replay 'C:/Users/<user>/Documents/League of Legends/Replays/HN1-11363048522.rofl' --output data/private/replay_fields/HN1-11363048522.json
 .\.venv\Scripts\python.exe -m pytest -q --basetemp=.test-tmp-replay-fields --junitxml=reports/pytest-replay-fields.xml
 .\.venv\Scripts\python.exe scripts\verify_replay_fields.py
 ```

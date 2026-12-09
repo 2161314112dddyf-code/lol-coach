@@ -44,7 +44,7 @@
 在 `D:/1/yxlm/lol-coach`：
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\export_replay_inventory.py --replay "C:\Users\21613\Documents\League of Legends\Replays\HN1-11360086609.rofl" --output data\private\replay_inventory\HN1-11360086609.json
+.\.venv\Scripts\python.exe scripts\export_replay_inventory.py --replay "C:\Users\<user>\Documents\League of Legends\Replays\HN1-11360086609.rofl" --output data\private\replay_inventory\HN1-11360086609.json
 .\.venv\Scripts\python.exe scripts\verify_inventory_economy.py
 .\.venv\Scripts\python.exe scripts\verify_replay_inventory.py
 .\.venv\Scripts\python.exe scripts\research_spell_vision_anchors.py

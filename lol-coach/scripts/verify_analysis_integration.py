@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from scripts.analysis import context,load,checked_human_cards
+from scripts.analysis import load,checked_human_cards
 from scripts.export_macro_snapshot import load_inputs
 from lol_coach.analysis_context import build_context
 from lol_coach.lineup_rules import build_lineup_bundle

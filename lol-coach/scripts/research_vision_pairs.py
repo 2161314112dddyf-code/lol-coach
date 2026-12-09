@@ -10,6 +10,7 @@ sys.path.insert(0,str(ROOT))
 from export_replay_state import ACTORS
 from export_replay_ten import load_reviewed
 from lol_coach.replay_fields import read_metadata
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def ref(p):
@@ -20,7 +21,7 @@ def ref(p):
 def main():
     framer,movement,inverse,deps=load_reviewed(ROOT.parent);games=[]
     for game in ('11360086609','11363048522','11363093470','11372643015'):
-        source=Path('C:/Users/21613/Documents/League of Legends/Replays')/f'HN1-{game}.rofl'
+        source=Path(REPLAY_DIR)/f'HN1-{game}.rofl'
         raw=source.read_bytes();sha=hashlib.sha256(raw).hexdigest();version,_,stats=read_metadata(raw)
         if sha not in ACTORS:raise ValueError('Unsupported replay')
         counts=Counter();per=defaultdict(list);respawns=[];deaths=[];positions=[]

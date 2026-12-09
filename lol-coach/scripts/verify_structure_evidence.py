@@ -13,6 +13,7 @@ from lol_coach.replay_state import decode_payload, inverse_table
 from lol_coach.structure_evidence import prefix_evidence
 from scripts.export_replay_ten import load_reviewed, reference
 from scripts.export_structure_evidence import build
+from lol_coach.local_paths import REPLAY_DIR
 
 STEMS = ['HN1-11360086609', 'HN1-11363048522', 'HN1-11363093470', 'HN1-11372643015']
 
@@ -25,7 +26,7 @@ def main():
     framer, _, _, _ = load_reviewed(ROOT.parent)
     inv = inverse_table(); reports = []
     for stem in STEMS:
-        replay = Path('C:/Users/21613/Documents/League of Legends/Replays') / (stem+'.rofl')
+        replay = Path(REPLAY_DIR) / (stem+'.rofl')
         before = reference(replay)
         result = build(replay)
         assert len(result['discoveries']) == (6 if stem == STEMS[0] else 14)

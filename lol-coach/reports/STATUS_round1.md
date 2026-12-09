@@ -4,7 +4,7 @@
 
 ## 环境与目录
 
-用户工作区 `D:\1\yxlm` 已有历史 ROFL 实验，未修改这些文件；工作区不是 Git 仓库。所列交接文件最初不在工作区，来自 `C:\Users\21613\Downloads\lol_codex_handoff.zip`，解压到此前不存在的 `lol-coach/` 子目录，保留其他文件。已读用户指定的六份文件，以用户本轮请求为执行范围。
+用户工作区 `D:\1\yxlm` 已有历史 ROFL 实验，未修改这些文件；工作区不是 Git 仓库。所列交接文件最初不在工作区，来自 `C:\Users\<user>\Downloads\lol_codex_handoff.zip`，解压到此前不存在的 `lol-coach/` 子目录，保留其他文件。已读用户指定的六份文件，以用户本轮请求为执行范围。
 
 普通执行环境 Python 3.13.7（D:\py\python.exe）、pip 25.2，原环境没有 pytest；py launcher 未发现安装。提权进程 PATH 另指向 Python 3.10.9，因此使用明确路径 D:\py\python.exe 创建/修正项目 `.venv`，已确认环境为 3.13.7。固定测试依赖仅安装在项目环境。
 

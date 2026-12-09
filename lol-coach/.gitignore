@@ -5,13 +5,14 @@ __pycache__/
 *.pyc
 .env
 .env.*
+data/
 !.env.example
 cache/
-data/raw/
-data/private/
-data/maps/
 *.rofl
 *.mp4
 *.mkv
 *.mp3
 *.wav
+交付/
+*.pptx
+*.zip

@@ -7,6 +7,7 @@ import sys
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
 from scripts.export_replay_ten import load_reviewed
 from lol_coach.replay_container import packets as extended_packets
+from lol_coach.local_paths import REPLAY_DIR
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--output',type=Path,required=True)
@@ -16,7 +17,7 @@ def main():
     out.mkdir(parents=True,exist_ok=False)
     framer,movement,inverse,deps=load_reviewed(ROOT.parent);jobs=[]
     for stem in ('HN1-11372643015','HN1-11404040952'):
-        source=Path('C:/Users/21613/Documents/League of Legends/Replays')/(stem+'.rofl')
+        source=Path(REPLAY_DIR)/(stem+'.rofl')
         raw=source.read_bytes();h=hashlib.sha256(raw).hexdigest();version=raw[15:15+raw[14]].decode('ascii')
         counts=Counter();attempt=success=0;failures=[];times=[];bad_time=0;records=0;error=None
         try:

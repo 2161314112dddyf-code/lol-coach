@@ -15,7 +15,7 @@ from lol_coach.replay_fields import read_metadata
 from export_replay_ten import load_reviewed
 from research_inventory_constraints import SOURCE
 
-from lol_coach.replay_inventory import SLOTS, SLOT_CONSTANTS, take, slot, item, decode_raw as decode
+from lol_coach.replay_inventory import decode_raw as decode
 
 
 def replay(events, *, swap_b=None):

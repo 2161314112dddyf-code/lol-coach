@@ -1,18 +1,19 @@
 """Real-corpus visibility checks and prefix/knowledge-filter evidence."""
-from collections import Counter,defaultdict
+from collections import defaultdict
 from datetime import datetime,timezone
 import hashlib
 import json
 from pathlib import Path
 from export_replay_vision import ROOT,build,prefix
 from lol_coach.replay_vision import visibility_at,event_key
+from lol_coach.local_paths import REPLAY_DIR
 
 
 def main():
     out=ROOT/'data/private/replay_vision';out.mkdir(parents=True,exist_ok=True)
     rows=[];full=None;checks=[]
     for name in ('11360086609','11363048522','11363093470','11372643015'):
-        source=Path('C:/Users/21613/Documents/League of Legends/Replays')/f'HN1-{name}.rofl'
+        source=Path(REPLAY_DIR)/f'HN1-{name}.rofl'
         result=build(source);path=out/(source.stem+'.json')
         path.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf8')
         state=json.loads((ROOT/'data/private/replay_state'/path.name).read_text(encoding='utf8'))

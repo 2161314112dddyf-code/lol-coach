@@ -1,0 +1,20 @@
+"""Local machine paths, resolved from the environment instead of hardcoded.
+
+Public copies of this repository must never contain a contributor's user
+profile, replay directory or game install path.  Research scripts import these
+values; users override them with:
+
+    LOL_REPLAY_DIR   directory holding this machine's *.rofl replays
+    LOL_GAME_DIR     League of Legends "Game" directory (client logs/assets)
+
+Defaults follow the standard Windows layout so an unconfigured machine still
+fails with a clear "file not found" instead of a leaked personal path.
+"""
+import os
+from pathlib import Path
+
+_DEFAULT_REPLAY_DIR = Path.home() / "Documents" / "League of Legends" / "Replays"
+_DEFAULT_GAME_DIR = Path("C:/Riot Games/League of Legends/Game")
+
+REPLAY_DIR = Path(os.environ.get("LOL_REPLAY_DIR", _DEFAULT_REPLAY_DIR))
+GAME_DIR = Path(os.environ.get("LOL_GAME_DIR", _DEFAULT_GAME_DIR))

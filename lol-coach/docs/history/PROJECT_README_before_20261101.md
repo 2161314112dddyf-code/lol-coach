@@ -54,7 +54,7 @@ RPL-011 / ROUND-006已接当前可知兵线；ROUND-007已把历史计划、英�
 
 ```powershell
 .venv/Scripts/python.exe scripts/verify_structure_evidence.py
-.venv/Scripts/python.exe scripts/export_structure_evidence.py --replay 'C:/Users/21613/Documents/League of Legends/Replays/HN1-11360086609.rofl' --at 833.45 --output data/private/structure_evidence/example-at833.45.json
+.venv/Scripts/python.exe scripts/export_structure_evidence.py --replay 'C:/Users/<user>/Documents/League of Legends/Replays/HN1-11360086609.rofl' --at 833.45 --output data/private/structure_evidence/example-at833.45.json
 .venv/Scripts/python.exe scripts/build_information_catalog.py --catalog-only
 ```
 
@@ -63,7 +63,7 @@ RPL-011 / ROUND-006已接当前可知兵线；ROUND-007已把历史计划、英�
 当前入口（2026-10-19，RPL-004B）：新增 **10 座防御塔身份/阵营/角色、508 条生命采样、4 次摧毁事件**。254 项软件测试通过，整体信息收集仍未完成。塔状态暂为事后前缀，非英雄视野未核验；完整范围见 [报告](../../reports/world_identity_validation.md) 和 [状态](../../reports/STATUS.md)。
 
 ```powershell
-.venv/Scripts/python.exe scripts/export_turret_state.py --replay 'C:/Users/21613/Documents/League of Legends/Replays/HN1-11360086609.rofl' --output data/private/turret_state/HN1-11360086609.json
+.venv/Scripts/python.exe scripts/export_turret_state.py --replay 'C:/Users/<user>/Documents/League of Legends/Replays/HN1-11360086609.rofl' --output data/private/turret_state/HN1-11360086609.json
 .venv/Scripts/python.exe scripts/verify_turret_state.py
 .venv/Scripts/python.exe scripts/build_information_catalog.py --catalog-only
 ```
@@ -105,8 +105,8 @@ RPL-011 / ROUND-006已接当前可知兵线；ROUND-007已把历史计划、英�
 在 `D:/1/yxlm/lol-coach` 离线运行：
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\export_replay_vision.py --replay "C:\Users\21613\Documents\League of Legends\Replays\HN1-11360086609.rofl" --output data\private\replay_vision\HN1-11360086609.json
-.\.venv\Scripts\python.exe scripts\export_replay_vision.py --replay "C:\Users\21613\Documents\League of Legends\Replays\HN1-11360086609.rofl" --output data\private\replay_vision\HN1-11360086609-team200-at41_1.json --at 41.1 --team 200 --state data\private\replay_state\HN1-11360086609.json
+.\.venv\Scripts\python.exe scripts\export_replay_vision.py --replay "C:\Users\<user>\Documents\League of Legends\Replays\HN1-11360086609.rofl" --output data\private\replay_vision\HN1-11360086609.json
+.\.venv\Scripts\python.exe scripts\export_replay_vision.py --replay "C:\Users\<user>\Documents\League of Legends\Replays\HN1-11360086609.rofl" --output data\private\replay_vision\HN1-11360086609-team200-at41_1.json --at 41.1 --team 200 --state data\private\replay_state\HN1-11360086609.json
 .\.venv\Scripts\python.exe scripts\verify_replay_vision.py
 ```
 
@@ -117,8 +117,8 @@ RPL-011 / ROUND-006已接当前可知兵线；ROUND-007已把历史计划、英�
 在 `D:/1/yxlm/lol-coach` 离线运行：
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\export_replay_inventory.py --replay "C:\Users\21613\Documents\League of Legends\Replays\HN1-11360086609.rofl" --output data\private\replay_inventory\HN1-11360086609.json
-.\.venv\Scripts\python.exe scripts\export_replay_inventory.py --replay "C:\Users\21613\Documents\League of Legends\Replays\HN1-11360086609.rofl" --output data\private\replay_inventory\HN1-11360086609-at50.json --at 50
+.\.venv\Scripts\python.exe scripts\export_replay_inventory.py --replay "C:\Users\<user>\Documents\League of Legends\Replays\HN1-11360086609.rofl" --output data\private\replay_inventory\HN1-11360086609.json
+.\.venv\Scripts\python.exe scripts\export_replay_inventory.py --replay "C:\Users\<user>\Documents\League of Legends\Replays\HN1-11360086609.rofl" --output data\private\replay_inventory\HN1-11360086609-at50.json --at 50
 .\.venv\Scripts\python.exe scripts\verify_inventory_economy.py
 .\.venv\Scripts\python.exe scripts\verify_replay_inventory.py
 ```
@@ -130,8 +130,8 @@ RPL-011 / ROUND-006已接当前可知兵线；ROUND-007已把历史计划、英�
 在 `D:/1/yxlm/lol-coach` 离线运行（无需开游戏、密钥或联网）：
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\export_replay_state.py --replay "C:\Users\21613\Documents\League of Legends\Replays\HN1-11360086609.rofl" --output data\private\replay_state\HN1-11360086609.json
-.\.venv\Scripts\python.exe scripts\export_replay_state.py --replay "C:\Users\21613\Documents\League of Legends\Replays\HN1-11360086609.rofl" --output data\private\replay_state\HN1-11360086609-at50.json --at 50
+.\.venv\Scripts\python.exe scripts\export_replay_state.py --replay "C:\Users\<user>\Documents\League of Legends\Replays\HN1-11360086609.rofl" --output data\private\replay_state\HN1-11360086609.json
+.\.venv\Scripts\python.exe scripts\export_replay_state.py --replay "C:\Users\<user>\Documents\League of Legends\Replays\HN1-11360086609.rofl" --output data\private\replay_state\HN1-11360086609-at50.json --at 50
 .\.venv\Scripts\python.exe scripts\verify_replay_state.py
 .\.venv\Scripts\python.exe -m pytest -q --basetemp=.test-tmp-state --junitxml=reports/pytest-replay-state.xml
 ```
@@ -234,8 +234,8 @@ Default 是显式选择的配置对象，不代表已经确认本局实际地图
 在项目根目录运行，输出同名 JSON 和 Markdown。六类配置/结算与四类时间序列明确分开，完整回放已覆盖十类；没有元数据的训练回放不会补造结算值。
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\export_replay_ten.py --replay 'C:/Users/21613/Documents/League of Legends/Replays/HN1-11360086609.rofl' --output data/private/replay_ten/HN1-11360086609.json
-.\.venv\Scripts\python.exe scripts\export_replay_ten.py --replay 'C:/Users/21613/Documents/League of Legends/Replays/HN1-11360086609.rofl' --output data/private/replay_ten/HN1-11360086609-at50.json --at 50
+.\.venv\Scripts\python.exe scripts\export_replay_ten.py --replay 'C:/Users/<user>/Documents/League of Legends/Replays/HN1-11360086609.rofl' --output data/private/replay_ten/HN1-11360086609.json
+.\.venv\Scripts\python.exe scripts\export_replay_ten.py --replay 'C:/Users/<user>/Documents/League of Legends/Replays/HN1-11360086609.rofl' --output data/private/replay_ten/HN1-11360086609-at50.json --at 50
 .\.venv\Scripts\python.exe -m pytest -q --basetemp=.test-tmp-replay-ten --junitxml=reports/pytest-replay-ten.xml
 .\.venv\Scripts\python.exe scripts\verify_replay_ten.py
 ```
@@ -251,7 +251,7 @@ Default 是显式选择的配置对象，不代表已经确认本局实际地图
 在项目根目录运行，无需密钥或打开游戏；需要现有项目环境和父目录已审查的 probe_packets.py：
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\extract_replay_fields.py --replay 'C:/Users/21613/Documents/League of Legends/Replays/HN1-11363048522.rofl' --output data/private/replay_fields/HN1-11363048522.json
+.\.venv\Scripts\python.exe scripts\extract_replay_fields.py --replay 'C:/Users/<user>/Documents/League of Legends/Replays/HN1-11363048522.rofl' --output data/private/replay_fields/HN1-11363048522.json
 .\.venv\Scripts\python.exe -m pytest -q --basetemp=.test-tmp-replay-fields --junitxml=reports/pytest-replay-fields.xml
 .\.venv\Scripts\python.exe scripts\verify_replay_fields.py
 ```
@@ -278,8 +278,8 @@ Default 是显式选择的配置对象，不代表已经确认本局实际地图
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-video.txt
-.\.venv\Scripts\python.exe scripts\inspect_movement_video.py 'C:/Users/21613/Documents/xwechat_files/WECHAT_USER/msg/video/2026-10/d967aa046c7bca8fd0b4b8645a3e8497.mp4' --output data/private/movement_11372643015/video_detail --times 0.25 0.5 0.75 1 1.25 1.5 1.75 2 9 9.5 10 10.5 11 11.5 12 12.5 19 19.5 20 20.5 21 23.5 24 24.8
-.\.venv\Scripts\python.exe scripts\decode_movement_sample.py --replay 'C:/Users/21613/Documents/League of Legends/Replays/HN1-11372643015.rofl' --log 'D:/WeGameApps/英雄联盟/Game/Logs/GameLogs/2026-10-13T19-02-20/2026-10-13T19-02-20_r3dlog.txt' --decoder-dir D:/1/yxlm --output data/private/movement_11372643015/decoded.json
+.\.venv\Scripts\python.exe scripts\inspect_movement_video.py 'C:/Users/<user>/Documents/xwechat_files/WECHAT_USER/msg/video/2026-10/d967aa046c7bca8fd0b4b8645a3e8497.mp4' --output data/private/movement_11372643015/video_detail --times 0.25 0.5 0.75 1 1.25 1.5 1.75 2 9 9.5 10 10.5 11 11.5 12 12.5 19 19.5 20 20.5 21 23.5 24 24.8
+.\.venv\Scripts\python.exe scripts\decode_movement_sample.py --replay 'C:/Users/<user>/Documents/League of Legends/Replays/HN1-11372643015.rofl' --log 'D:/WeGameApps/英雄联盟/Game/Logs/GameLogs/2026-10-13T19-02-20/2026-10-13T19-02-20_r3dlog.txt' --decoder-dir D:/1/yxlm --output data/private/movement_11372643015/decoded.json
 .\.venv\Scripts\python.exe scripts\verify_movement_sample.py
 .\.venv\Scripts\python.exe -m pytest -q --basetemp=.test-tmp-movement-video --junitxml=reports/pytest-movement-video.xml
 ```

@@ -13,7 +13,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from lol_coach.decision_contract import output_schema, render_decision, validate_decision
-from lol_coach.reasoning_frame import (TOOLS, canonical, compile_frame, digest,
+from lol_coach.reasoning_frame import (TOOLS, compile_frame, digest,
     lookup_reference, model_messages, render_frame)
 from scripts.analysis import context
 from lol_coach.round_chain import attach_previous_plan
