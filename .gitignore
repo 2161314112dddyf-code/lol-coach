@@ -1,6 +1,8 @@
 # Public source allowlist. Local replay/research assets remain untracked.
 /*
 !/.gitignore
+!/.github/
+!/.github/**
 !/.gitattributes
 !/README.md
 !/probe_packets.py
@@ -21,8 +23,6 @@
 !/lol-coach/tests/
 !/lol-coach/docs/
 !/lol-coach/reports/
-!/lol-coach/.github/
-!/lol-coach/.github/**
 /lol-coach/reports/*
 !/lol-coach/reports/*.md
 !/lol-coach/reports/templates/

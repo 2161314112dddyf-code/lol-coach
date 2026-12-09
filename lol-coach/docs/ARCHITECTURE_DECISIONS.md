@@ -42,7 +42,7 @@
 
 2026-12-02 已在红方两处连续停点走通事前封存、随后最多 30 秒的本方可核实事件、独立事后审核、课堂成文和语音。两道初稿均被退回修订，最终答卷、事件引用与草稿审核使用摘要绑定。用户已允许红、蓝两把潘森的脱敏讲评发给 DeepSeek。新对局的整场完成率另按实际运行计数。[逐项结项验收](../reports/结项验收_20261202.md)
 
-在既有 Python、MCP 和可替换模型上扩展。先从暂停前的可知证据还原本人已经在做的动作，用模型比较此刻仍可执行的走法并封存。由宿主另开回看上下文，用后续记录核对实际经过、能确认的后果和玩家下次能用的判断。先交付两个真实个人窗口，再接整局取点，最后在独立对局评估。[正式技术路线与验收](回合复盘方案_v0.1/AGENT_MCP_IMPLEMENTATION.md)\n
+在既有 Python、MCP 和可替换模型上扩展。先从暂停前的可知证据还原本人已经在做的动作，用模型比较此刻仍可执行的走法并封存。由宿主另开回看上下文，用后续记录核对实际经过、能确认的后果和玩家下次能用的判断。先交付两个真实个人窗口，再接整局取点，最后在独立对局评估。[正式技术路线与验收](回合复盘方案_v0.1/AGENT_MCP_IMPLEMENTATION.md)
 
 ## 2026-12-09 补记 · 产品化子系统决定（ADR-07~09，均已采用）
 
@@ -50,23 +50,25 @@
 
 ### ADR-07 · 本机只读网页课堂
 **问题：** 讲义与语音已在文件里，玩家要按游戏时刻看地图、听讲解、随时插话，且私有回放与问答不能上传。
-**决定：** scripts/run_classroom.py 只绑 127.0.0.1，自实现最小 HTTP 路由：Host/Origin/Sec-Fetch-Site 校验、64 KiB 请求上限、CSP/nosniff、静态路径 
-esolve()+is_relative_to 防穿越；课堂、音轨、地图按 manifest/edition SHA-256 绑定，读写前后复验清单哈希。
+**决定：** scripts/run_classroom.py 只绑 127.0.0.1，自实现最小 HTTP 路由：Host/Origin/Sec-Fetch-Site 校验、64 KiB 请求上限、CSP/nosniff、静态路径 resolve()+is_relative_to 防穿越；课堂、音轨、地图按 manifest/edition SHA-256 绑定，读写前后复验清单哈希。
 **代价：** 只服务本机；无鉴权 token（同机其他进程可读课堂）；跨站请求已拒绝，语音渲染每次课堂限 200 次。
-**证据：** scripts/run_classroom.py、lol_coach/web_classroom/、	ests/test_classroom_http.py、
-eports/课堂界面三轮验收_20261202.md。
+**证据：** scripts/run_classroom.py、lol_coach/web_classroom/、tests/test_classroom_http.py、reports/课堂界面三轮验收_20261202.md。
 
 ### ADR-08 · 本机生成语音并逐句验收
 **问题：** 最终交付要求口播与语音，且不希望依赖云端 TTS 或把讲义上传。
-**决定：** scripts/publish_classroom_audio.py 用本机 IndexTTS-2.5（或 Windows 系统音色）逐句合成；WAV/VTT/timeline 与讲义绑定后写 course-binding.json；
-arration-audit.json 记录逐句 PCM/VTT 数量与整轨 SHA-256；缺句只补缺句并可复用本机缓存。
+**决定：** scripts/publish_classroom_audio.py 用本机 IndexTTS-2.5（或 Windows 系统音色）逐句合成；WAV/VTT/timeline 与讲义绑定后写 course-binding.json；narration-audit.json 记录逐句 PCM/VTT 数量与整轨 SHA-256；缺句只补缺句并可复用本机缓存。
 **代价：** 受本机 GPU/音色限制；整局合成耗时数十分钟；音频不公开，仅将哈希写进证据清单。
-**证据：** scripts/publish_classroom_audio.py、lol_coach/classroom_voice.py、	ests/test_publish_classroom_audio.py、docs/evidence/course-verification.json。
+**证据：** scripts/publish_classroom_audio.py、lol_coach/classroom_voice.py、tests/test_publish_classroom_audio.py、docs/evidence/course-verification.json。
 
 ### ADR-09 · 整局自主 Agent 与封存/断点续跑
 **问题：** 需要云端模型逐停写首稿、本机 MCP 提供事实、每停签收后才能读后续，长局可能中断。
-**决定：** 宿主按 sequence.json 逐停冻结输入；主讲走 DeepSeek API，本机审稿器独立复核；通过后写 sealed-step.json 与 
-elease-audit.json；中断用 --resume-job 只请求缺失阶段；验收脚本 udit_fresh_course --require autonomous-course 从原件重算，未通过时退出码 2。
+**决定：** 宿主按 sequence.json 逐停冻结输入；主讲走 DeepSeek API，本机审稿器独立复核；通过后写 sealed-step.json 与 release-audit.json；中断用 --resume-job 只请求缺失阶段；验收脚本 audit_fresh_course --require autonomous-course 从原件重算，未通过时退出码 2。
 **代价：** 单局约 2.09M tokens，首稿一次通过率低（12-08 实测 1/23），依赖本机审稿器；新对局稳定性仍需独立盲测。
-**证据：** lol_coach/autonomous_review.py、scripts/review_match.py、scripts/audit_fresh_course.py、
-eports/整局续跑验收_20261208.md、docs/evidence/course-verification.json。
+**证据：** lol_coach/autonomous_review.py、scripts/review_match.py、scripts/audit_fresh_course.py、reports/整局续跑验收_20261208.md、docs/evidence/course-verification.json。
+
+### ADR-10 · 独立审稿可选走 DeepSeek（2026-12-09）
+**问题：** 整局课程的独立审稿只接本机 Ollama 的 qwen3:4b-instruct。没有显卡或装不了 Ollama 的机器（包括云端复核环境）跑不了整局；用户要求能改用 DeepSeek 审稿。
+**备选与放弃理由：** ①维持只用本机模型：独立性最好、讲义不出本机，但部署门槛挡住了一部分使用场景，保留为默认。②把默认审稿换成 DeepSeek：放弃。审稿和写稿成了同一家模型，容易一起犯同类错；整张讲义上传也违背 model_api 导出门“整张讲义审核与修订留在本机”的原意，不应在用户不知情时发生。③在审稿器内部按字段混用两种模型：放弃，审稿回执的来源会混在一张课程里，签收记录难以复核。
+**决定：** 采用可选后端。`--review-model deepseek:<模型>` 显式开启，lol_coach/review_model.py 的 DeepSeekReviewModel 复用本机审稿器的全部提示词与结果校验，只替换传输；关闭思考（对应本机 think=False），按 JSON Schema 校验回答，不合格重试一次后拒收。审稿身份写成 provider=deepseek-api，与本机审稿的课程分开计数；与写稿相同的本机对局标识拦截照样生效；用量逐条写入课程目录 reviewer-usage.jsonl。
+**代价：** 讲义与证据会发到 DeepSeek；同源模型复核的独立性弱于本机异构模型；每停多花约 3.4 万 token（12-09 实测，写稿约 5.4 万）。两种审稿的签收质量尚未在整局上对比。
+**证据：** lol_coach/review_model.py、tests/test_review_model_deepseek.py、docs/OPTIMIZATION_TASK_20261209.md。
