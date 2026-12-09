@@ -36,7 +36,7 @@ def setup_paths(monkeypatch):
             (1, 20.1, 0x400000ae, 255), (2, 20, 0x400000af, 255)]:
         packets.append(dict(stream=stream, time=time, opcode=mv.OPCODE, param=actor,
                             payload=bytes([byte]), offset=len(packets), chunk=0))
-    monkeypatch.setattr(mv, 'packets', lambda _: iter(packets))
+    monkeypatch.setattr(mv, 'packets', lambda _, **__: iter(packets))  # callers still filter themselves
 
     def decode(payload):
         number, = payload

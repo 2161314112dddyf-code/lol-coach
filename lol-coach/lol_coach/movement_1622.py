@@ -97,7 +97,7 @@ def iter_path_samples(raw, *, streams=(1,), map_id=None, at_seconds=None):
         raise ValueError('Invalid movement prefix')
     if map_id is None and hashlib.sha256(raw).hexdigest() in MAP11_REPLAYS:
         map_id = 11
-    for packet in packets(raw):
+    for packet in packets(raw, streams=streams, opcodes=(OPCODE,)):
         if (packet['stream'] not in streams or packet['opcode'] != OPCODE
                 or (at_seconds is not None and packet['time'] > at_seconds)):
             continue
@@ -286,7 +286,7 @@ def lane_minion_positions_at(raw, at_seconds):
             or not 0 <= at_seconds <= info['metadata']['gameLength']/1000):
         raise ValueError('Query outside replay')
     live = {}
-    for p in packets(raw):
+    for p in packets(raw, streams=(1,), opcodes=(0x456, 0x2e7, OPCODE)):
         if p['stream'] != 1 or p['time'] > at_seconds:
             continue
         op, entity = p['opcode'], p['param']
