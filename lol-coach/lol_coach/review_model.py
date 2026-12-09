@@ -8,6 +8,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 from .reasoning_frame import canonical
 
@@ -74,6 +75,9 @@ class LocalReviewModel:
         self.thinking_option = False
         self.recover_service=recover_service
         self.service_lock=threading.Lock()
+
+    def bind(self, directory=None, private_markers=()):
+        """Local inference sends nothing off the machine and has no token bill."""
 
     def _restore_service(self):
         """Recover a lost loopback listener. The already-installed weights are still checked by identity()."""
@@ -233,3 +237,155 @@ class LocalReviewModel:
             if reason not in (None,'stop','length'):
                 raise ValueError(f'本机审稿推理中断，终止原因 {reason}。')
         raise ValueError(f'两档本机审稿容量均未得到完整答卷。输入 {count} token，上限 {context}，终止原因 {reason}。')
+
+
+class DeepSeekReviewModel(LocalReviewModel):
+    """Independent review through the DeepSeek API instead of a local Ollama model.
+
+    Opt-in with ``--review-model deepseek:<provider model>``. The prompts, schemas and
+    result checks are the local reviewer's; only the transport changes. The writer and
+    this reviewer may then be the same provider model, so the review is a second,
+    fresh-context pass rather than an independent model.
+    """
+
+    PREFIX = 'deepseek:'
+
+    def __init__(self, model='deepseek:deepseek-flash', port=11434, timeout=180, *, recover_service=False):
+        from .model_api import ModelAPI, _setting
+        provider = model.removeprefix(self.PREFIX)
+        self.client = ModelAPI(_setting('DEEPSEEK_API_KEY'), provider, timeout)
+        self.client.retry_transient = True
+        # Same as the local reviewer's think=False: a verdict, not a reasoning transcript. With
+        # thinking on, a full-card review can spend max_tokens before it writes the JSON.
+        self.client.reasoning_effort = 'none'
+        self.model = self.PREFIX + provider
+        self.timeout = timeout
+        self.model_digest = None
+        self.weights_digest = None
+        self.thinking_option = False
+        self.recover_service = False
+        self.service_lock = threading.Lock()
+        self.usage = []
+        self.usage_log = None
+
+    def bind(self, directory=None, private_markers=()):
+        """Record token receipts beside the course and refuse requests carrying local identifiers."""
+        self.client.private_source_markers = tuple(m for m in private_markers if m)
+        self.usage_log = None if directory is None else Path(directory)/'reviewer-usage.jsonl'
+
+    def _record(self, rows):
+        self.usage.extend(rows)
+        if self.usage_log is not None and rows:
+            with self.service_lock, open(self.usage_log, 'a', encoding='utf-8') as out:
+                for row in rows:
+                    out.write(json.dumps(dict(row, purpose=row.get('purpose', 'independent_review')),
+                                         ensure_ascii=False, sort_keys=True)+'\n')
+
+    def identity(self, *, refresh=False):
+        return {'model': self.model, 'provider': 'deepseek-api'}
+
+    def _call(self, path, body=None):
+        if path != 'chat':
+            raise RuntimeError(f'DeepSeek 审稿不支持本机接口 {path}。')
+        from .model_api import ModelAPIError, _unique_object, _unwrap_json_fence, _wire_messages
+        schema = body.get('format')
+        one_word = schema is None
+        if one_word:
+            schema = dict(type='object', properties={'vote': {'enum': ['ERROR', 'OK']}},
+                          required=['vote'], additionalProperties=False)
+        messages = [dict(m) for m in body['messages']]
+        usage = []
+        last = None
+        for _ in range(2):
+            try:
+                content = _unwrap_json_fence(self.client._content(_wire_messages(messages, schema), usage))
+                result = json.loads(content, object_pairs_hook=_unique_object)
+                _check_schema(result, schema)
+                break
+            except (ModelAPIError, ValueError) as exc:
+                last = exc
+        else:
+            self._record(usage)
+            raise RuntimeError(f'DeepSeek 独立审稿未交回符合格式的答卷：{last}') from last
+        self._record(usage)
+        # Real token counts stay in self.usage. The local reviewer's prompt_eval_count guards an
+        # Ollama context window that silently truncates; the API has no such window to overflow.
+        return {'model': self.model, 'done': True, 'done_reason': 'stop', 'prompt_eval_count': 1,
+                'message': {'content': result['vote'] if one_word else canonical(result)}}
+
+    def complete(self, instructions, packet, schema):
+        messages = [dict(role='system', content=instructions), dict(role='user', content=canonical(packet))]
+        result = self._call('chat', dict(model=self.model, stream=False, format=schema, messages=messages))
+        return json.loads(result['message']['content'])
+
+
+def _check_schema(value, schema):
+    """Ollama enforces ``format``; the API only promises a JSON object, so check it here."""
+    try:
+        import jsonschema
+    except ImportError:
+        problem = _schema_problem(value, schema, '$')
+        if problem:
+            raise ValueError(f'审稿答卷不符合格式：{problem}') from None
+        return
+    try:
+        jsonschema.validate(value, schema)
+    except jsonschema.ValidationError as exc:
+        raise ValueError(f'审稿答卷不符合格式：{exc.message[:160]}') from None
+
+
+_TYPES = {'object': dict, 'array': list, 'string': str, 'boolean': bool,
+          'integer': int, 'number': (int, float), 'null': type(None)}
+
+
+def _schema_problem(value, schema, where):
+    """Subset of JSON Schema used by the review contracts; other keywords are not checked."""
+    if not isinstance(schema, dict):
+        return None
+    kinds = schema.get('type')
+    if kinds is not None:
+        kinds = kinds if isinstance(kinds, list) else [kinds]
+        ok = any(isinstance(value, _TYPES[k]) and not (k in ('integer', 'number') and isinstance(value, bool))
+                 for k in kinds if k in _TYPES)
+        if not ok:
+            return f'{where} 类型应为 {kinds}'
+    if 'enum' in schema and value not in schema['enum']:
+        return f'{where} 不在允许值内'
+    if 'const' in schema and value != schema['const']:
+        return f'{where} 与固定值不符'
+    if isinstance(value, str):
+        if len(value) < schema.get('minLength', 0) or len(value) > schema.get('maxLength', len(value)):
+            return f'{where} 长度不符'
+    if isinstance(value, list):
+        if len(value) < schema.get('minItems', 0) or len(value) > schema.get('maxItems', len(value)):
+            return f'{where} 项数不符'
+        for i, item in enumerate(value):
+            problem = _schema_problem(item, schema.get('items'), f'{where}[{i}]')
+            if problem:
+                return problem
+    if isinstance(value, dict):
+        properties = schema.get('properties', {})
+        missing = [k for k in schema.get('required', ()) if k not in value]
+        if missing:
+            return f'{where} 缺少 {missing}'
+        if schema.get('additionalProperties') is False and set(value) - set(properties):
+            return f'{where} 含多余字段'
+        for key, item in value.items():
+            problem = _schema_problem(item, properties.get(key), f'{where}.{key}')
+            if problem:
+                return problem
+    return None
+
+
+def review_model_for(name, port=11434, timeout=180, *, recover_service=False):
+    """Pick the reviewer transport from ``--review-model``."""
+    if name.startswith(DeepSeekReviewModel.PREFIX):
+        return DeepSeekReviewModel(name, port, timeout)
+    return LocalReviewModel(name, port, timeout, recover_service=recover_service)
+
+
+def bind_reviewer(reviewer, directory, private_markers=()):
+    """Bind receipts and privacy markers when the reviewer supports it (test doubles may not)."""
+    bind = getattr(reviewer, 'bind', None)
+    if bind is not None:
+        bind(directory, private_markers)

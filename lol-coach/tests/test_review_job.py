@@ -134,7 +134,7 @@ def test_offline_job_command_uses_only_its_bound_subject_inputs_and_no_live_prov
     from scripts import resume_review_job
     session,header,frames=prepared(tmp_path,monkeypatch)
     monkeypatch.setattr(ModelAPI,'from_env',lambda **_:pytest.fail('Offline repair requested a cloud key'))
-    monkeypatch.setattr(resume_review_job,'LocalReviewModel',lambda *_,**kw:'on-device')
+    monkeypatch.setattr(resume_review_job,'review_model_for',lambda *_,**kw:'on-device')
     async def capture(args,inputs,_sequence,subject,out,writer,reviewer,*,job_header):
         assert args.job_mode=='repair' and args.decisions_only and args.personal_actions and args.baseline is False
         assert (inputs,out,subject,job_header)==(frames,session,header['verified_subject'],header)
