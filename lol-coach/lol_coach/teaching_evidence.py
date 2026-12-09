@@ -82,7 +82,7 @@ def switch_errors(answer, frame):
     errors = []
     for index, signal in enumerate(rec.get('switch_conditions', [])):
         for key, option in options.items():
-            if not re.search(r'(?:改为|切换到|改走|改选|改)\s*' + re.escape(key) + r'\b', signal):
+            if not re.search(r'(?:改为|切换到|改走|改选|改)\s*' + re.escape(key) + r'(?![A-Za-z0-9_])', signal):
                 continue
             for h in frame['lineup']:
                 if h['relation'] != 'enemy':

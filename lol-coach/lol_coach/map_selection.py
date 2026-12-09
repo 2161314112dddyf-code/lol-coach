@@ -1,6 +1,5 @@
 """Evidence-backed analysis selection; runtime observation remains separate."""
 import hashlib
-import json
 from pathlib import Path
 
 from .ngrid import parse_ngrid

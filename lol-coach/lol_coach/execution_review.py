@@ -249,8 +249,8 @@ def _cloud_hindsight_request(request, frame, answer, evidence):
     if rec:
         guidance['reason'] = clean(rec['why'])
         guidance['switch_if'] = [clean(s) for s in rec['switch_conditions']]
-        choice = next(x for x in answer['options'] if x['id']==rec['preferred_option_id'])
-        guidance['expected_costs'] = [clean(s) for s in choice['costs']]
+        choice = next((x for x in answer['options'] if x['id']==rec['preferred_option_id']), None)
+        guidance['expected_costs'] = [clean(s) for s in choice['costs']] if choice else []
     elif answer.get('switch_if'):
         guidance['switch_if'] = clean(answer['switch_if'])
     roles = {h['champion']: ('本人' if h['entity_id']==evidence['player_entity_id'] else

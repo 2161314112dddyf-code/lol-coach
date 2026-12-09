@@ -295,6 +295,7 @@ def event_review_times(base, index, actor, end, public_events, minimum_gap=8, ne
         triggers.setdefault(at,[]).append(deepcopy(evidence))
     last = float('-inf')
     previous = None
+    prior_row = None
     for row in index.rows.get(actor, []):
         at = row['time_seconds']
         if at > end:

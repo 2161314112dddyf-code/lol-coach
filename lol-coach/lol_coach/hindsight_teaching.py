@@ -42,7 +42,7 @@ def sourced_lines(source,refs,*,prefer_tactical=False):
         if isinstance(value,str):
             value=[value]
         return [s.strip().rstrip('。；;') for s in (value or []) if isinstance(s,str) and s.strip()
-                and not re.search(r'\b[a-z]+_[a-z_]+\b',s)]
+                and not re.search(r'(?<![A-Za-z0-9_])[a-z]+_[a-z_]+(?![A-Za-z0-9_])',s)]
     costs=sentences(advice.get('expected_costs'))
     switches=sentences(advice.get('switch_if'))
     if prefer_tactical:

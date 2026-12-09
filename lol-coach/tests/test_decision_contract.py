@@ -210,7 +210,7 @@ def test_registered_time_range_must_match_and_be_ordered():
     def change(a):
         a['options'][0]['time_budget'].update(travel_seconds=[2, 3], calculation_refs=['calc'])
     def frame_change(f):
-        f['calculations']['calc'] = {'time_budget': {'travel_seconds': [2, 3]}}
+        f['calculations']['calc'] = {'option_id': 'a', 'time_budget': {'travel_seconds': [2, 3]}}
     assert check(change, frame_change)['status'] == 'PASS'
     assert check(change, lambda f: f['calculations'].update(calc={'time_budget': {'travel_seconds': [4, 5]}}))['status'] == 'FAIL'
     assert check(lambda a: a['options'][0]['time_budget'].update(travel_seconds=[3, 2], calculation_refs=['calc']),
@@ -263,3 +263,22 @@ def test_schema_is_fresh_and_closed():
                               {'schema': 'wrong'}])
 def test_bad_frame_does_not_crash(bad):
     assert validate_decision(answer_fixture(), bad)['status'] == 'FAIL'
+
+def test_cited_fact_without_any_timestamp_is_rejected():
+    # "Unknown when this was observed" must not pass as "available at t".
+    result = check(frame_change=lambda f: f['facts']['gold'].pop('observed_at_seconds'))
+    assert result['status'] == 'FAIL'
+    assert any('时间戳' in error['message'] for error in result['errors'])
+
+
+def test_time_calculation_must_declare_its_option():
+    def frame_change(f):
+        f['calculations'] = {'calc': {'travel_seconds': [1, 2]}}  # no option_id
+
+    def answer_change(a):
+        a['options'][0]['time_budget']['calculation_refs'] = ['calc']
+        a['options'][0]['time_budget']['travel_seconds'] = [1, 2]
+
+    result = check(answer_change, frame_change)
+    assert result['status'] == 'FAIL'
+    assert any('时间计算' in error['message'] for error in result['errors'])

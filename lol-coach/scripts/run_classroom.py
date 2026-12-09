@@ -7,6 +7,7 @@ from math import isfinite
 import mimetypes
 from pathlib import Path
 import re
+import sys
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from lol_coach import classroom_assets, classroom_narration, classroom_view, classroom_voice, player_dialogue
@@ -22,6 +23,7 @@ STATIC = ROOT / 'lol_coach/web_classroom'
 STEP_ROUTE = re.compile(r'/api/steps/([1-9][0-9]{0,5})(?:/(review|dialogue(?:/retry)?|voice))?')
 GAME_IMAGE = re.compile(r'/assets/(map11\.png|champions/[A-Za-z0-9_-]+\.png|splashes/[A-Za-z0-9_-]+\.jpg)')
 MAX_BODY = 64 * 1024
+MAX_VOICE_RENDERS = 200
 
 
 class RequestError(ValueError):
@@ -49,7 +51,10 @@ def make_server(session, port=8765, *, static_dir=STATIC, store=None, replay=Non
         except (ValueError, OSError) as exc:
             if replay is not None:
                 raise
-            summary['map_clock_error'] = str(exc)
+            # Keep a diagnostic, but strip absolute local paths before the browser sees it.
+            detail = re.sub(r"[A-Za-z]:[\\/][^\s'\"，。；]+", '<local path>', str(exc))
+            print(f'逐秒地图不可用：{type(exc).__name__}: {detail}', file=sys.stderr)
+            summary['map_clock_error'] = detail
     summary['map_clock'] = clock is not None
     if file_sha256(manifest) != manifest_sha:
         raise ValueError('读取期间会话清单已改变，请重开课堂。')
@@ -64,6 +69,8 @@ def make_server(session, port=8765, *, static_dir=STATIC, store=None, replay=Non
             super().server_close()
             if coach is not None:
                 coach.close()
+
+    voice_renders = [0]  # one list cell keeps the counter visible from Handler methods
 
     class Handler(BaseHTTPRequestHandler):
         timeout = 10
@@ -95,8 +102,9 @@ def make_server(session, port=8765, *, static_dir=STATIC, store=None, replay=Non
             origin = self.headers.get('Origin')
             if origin is not None and origin != f'http://{host}':
                 raise RequestError(403, '课堂请求的来源不一致。')
-            if self.command in ('POST', 'DELETE') and self.headers.get('Sec-Fetch-Site') == 'cross-site':
-                raise RequestError(403, '请在课堂页面内提交提问。')
+            # Cross-site GETs (e.g. <img src=.../voice>) must not spend local CPU.
+            if self.headers.get('Sec-Fetch-Site') == 'cross-site':
+                raise RequestError(403, '请在课堂页面内使用课堂功能。')
 
         def _field(self, key):
             if self.body is None:
@@ -171,6 +179,9 @@ def make_server(session, port=8765, *, static_dir=STATIC, store=None, replay=Non
                 if read and section == 'review':
                     return self._json(classroom_view.step_review(session, step))
                 if read and section == 'voice':
+                    voice_renders[0] += 1
+                    if voice_renders[0] > MAX_VOICE_RENDERS:
+                        raise RequestError(429, '本次课堂的语音渲染次数已达上限，请重启课堂。')
                     params = parse_qs(url.query, keep_blank_values=True)
                     if params == {'phase': ['before']}:
                         lesson = classroom_view.step_detail(session, step)['lesson']

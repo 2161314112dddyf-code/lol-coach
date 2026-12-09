@@ -6,7 +6,7 @@ Previous advice never becomes execution evidence. History stays outside facts.
 from copy import deepcopy
 import math
 
-from .decision_contract import MACRO_REVIEW, observation_value, validate_decision
+from .decision_contract import observation_value, validate_decision
 from .reasoning_frame import canonical, digest
 
 
@@ -181,10 +181,8 @@ def attach_previous_plan(current_bundle, previous_bundle=None, previous_answer=N
         for key in sorted(old_by_key.keys() & new_by_key.keys()):
             old_id, old_fact = old_by_key[key]
             new_id, new_fact = new_by_key[key]
-            # A timestamp refresh with the same value is not a value change.
-            old_value, new_value = old_fact['value'], new_fact['value']
-            if task.get('macro_round_review') == MACRO_REVIEW:
-                old_value, new_value = observation_value(old_fact), observation_value(new_fact)
+            # A timestamp refresh with the same value is not a value change, for any frame.
+            old_value, new_value = observation_value(old_fact), observation_value(new_fact)
             if canonical(old_value) == canonical(new_value):
                 continue
             item = {'entity_id': key[0], 'field': key[1],

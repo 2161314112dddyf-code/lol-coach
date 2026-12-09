@@ -195,3 +195,26 @@ def test_audio_reads_only_the_requested_sealed_phase_and_reports_unavailable_voi
 
         monkeypatch.setattr(classroom_voice, 'render_text', unavailable)
         assert request('GET', url + '?phase=before') == (503, {'error': '本机尚未安装离线中文系统音色。'})
+
+def test_cross_site_media_get_is_rejected(tmp_path, monkeypatch):
+    with classroom(tmp_path, monkeypatch) as (request, _, _):
+        status, payload = request('GET', '/api/session', headers={'Sec-Fetch-Site': 'cross-site'})
+        assert status == 403
+        assert '课堂页面内' in payload['error']
+
+
+def test_map_clock_error_redacts_absolute_local_paths(tmp_path, monkeypatch):
+    replay = tmp_path / 'wrong.rofl'
+    replay.write_bytes(b'different replay')
+    monkeypatch.setattr(run_classroom, 'resolve_replay', lambda *args: replay)
+
+    def unreadable(*args):
+        raise OSError(r'[WinError 2] C:\Users\Student\Documents\League of Legends\Replays\HN1-1.rofl')
+
+    monkeypatch.setattr(run_classroom, 'ReplayClock', unreadable)
+    summary = dict(build='test', duration=20, stops=[dict(step=1, at=20)])
+    with classroom(tmp_path, monkeypatch, summary=summary) as (request, _, _):
+        meta = request('GET', '/api/session')[1]
+        assert meta['map_clock'] is False
+        assert 'Student' not in meta['map_clock_error']
+        assert '<local path>' in meta['map_clock_error']

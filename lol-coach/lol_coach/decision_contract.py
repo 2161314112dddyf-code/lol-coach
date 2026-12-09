@@ -552,6 +552,11 @@ def validate_decision(answer, frame):
                 fail(f'{path}[{i}]', '引用不存在的事实 ID。')
                 continue
             fact = facts[fid]
+            timestamps = [fact.get(key) for key in ('observed_at_seconds', 'available_at_seconds')]
+            if not any(_number(value) for value in timestamps):
+                # "Unknown when this was observed" must not pass as "available now".
+                fail(f'{path}[{i}]', '引用的事实没有可核对的时间戳。')
+                continue
             for key in ('observed_at_seconds', 'available_at_seconds'):
                 value = fact.get(key)
                 if value is not None and (not _number(value) or value > at):
@@ -770,7 +775,7 @@ def validate_decision(answer, frame):
         for j, cid in enumerate(budget['calculation_refs']):
             if cid not in calculations:
                 fail(f'{path}.time_budget.calculation_refs[{j}]', '时间计算引用不存在。')
-            elif isinstance(calculations[cid], dict) and calculations[cid].get('option_id', option['id']) != option['id']:
+            elif isinstance(calculations[cid], dict) and calculations[cid].get('option_id') != option['id']:
                 fail(f'{path}.time_budget.calculation_refs[{j}]', '时间计算属于另一种走法。')
         for field in TIME_FIELDS:
             value = budget[field]

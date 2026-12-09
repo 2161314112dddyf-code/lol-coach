@@ -329,6 +329,7 @@ def api_round_generator(client, usage, directory=None, *, legacy_shared_schema=F
 
 def scoped_sequence(paths):
     scope = None
+    last_at = None
     for path in paths:
         bundle = read_bundle(path)
         frame = _check_bundle(bundle)
@@ -572,7 +573,6 @@ async def run(args):
                   and not getattr(args, 'local_judge', False))
     local_model = None
     if autonomous:
-        from lol_coach.autonomous_review import AutonomousReview, POLICY
         from lol_coach.review_model import LocalReviewModel
         local_model = LocalReviewModel(getattr(args,'review_model','qwen3:4b-instruct'), args.port, args.timeout,recover_service=True)
     evaluate_all = getattr(args, 'evaluate_all', False)
