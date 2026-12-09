@@ -10,9 +10,9 @@ from scripts.check_public_privacy import ALLOWED_ACCOUNTS, find_violations, scan
 
 
 @pytest.mark.parametrize("line", [
-    r"C:\Users\alice\Documents\League of Legends\Replays\HN1-1.rofl",
-    "C:/Users/someone/AppData/Local/x",
-    r"source = Path(r'C:\Users\nobody\Desktop\a.rofl')",
+    r"C:\Users\alice\Documents\League of Legends\Replays\HN1-1.rofl",  # privacy-gate: allow
+    "C:/Users/someone/AppData/Local/x",  # privacy-gate: allow
+    r"source = Path(r'C:\Users\nobody\Desktop\a.rofl')",  # privacy-gate: allow
 ])
 def test_gate_detects_real_account_paths(line):
     assert find_violations(line)
@@ -48,3 +48,7 @@ def test_local_paths_use_environment(monkeypatch, tmp_path):
 def test_local_paths_are_absolute_by_default():
     assert local_paths.REPLAY_DIR.is_absolute()
     assert local_paths.GAME_DIR.is_absolute()
+
+
+def test_explicit_marker_suppresses_a_known_test_fixture():
+    assert find_violations(r"C:\Users\alice\x  # privacy-gate: allow") == []

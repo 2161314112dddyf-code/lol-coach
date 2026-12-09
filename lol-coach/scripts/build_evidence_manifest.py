@@ -1,9 +1,14 @@
 """Build a machine-readable manifest of every evidence path cited in tracked docs.
 
-The manifest records, for each cited local path, whether it exists, whether it
-is tracked in git, its size and SHA-256.  It does not publish private content:
-only paths and hashes become public, so a holder of the original files can
-verify what the reports were based on.
+The manifest records, for each cited local path, where it is cited, whether it
+exists, whether it is tracked in git, its size and SHA-256.  It does not
+publish private content: only paths, citations and hashes become public, so a
+holder of the original files can verify what the reports were based on.
+
+Three kinds of "missing" are distinguished so the number is honest:
+  * missing           - claimed as evidence, not present anywhere
+  * missing_example   - a placeholder used to illustrate a path
+  * missing_command   - an output/input path inside a documented command example
 
 Usage:
     python -m scripts.build_evidence_manifest [--root PATH] [--output PATH]
@@ -16,7 +21,28 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-EVIDENCE_PATH = re.compile(r"((?:reports|docs|data)/[\w./\-\u4e00-\u9fff]+\.(?:json|jsonl|xml|log|csv|md|png))")
+# Longest extension first: "stdout.jsonl" must not be truncated to "stdout.json".
+# "txt" is included because reports cite "x.txt/.json" as shorthand for two files.
+EVIDENCE_PATH = re.compile(
+    r"((?:reports|docs|data)/[\w./\-\u4e00-\u9fff]+?\.(?:jsonl|json|xml|log|csv|txt|md|png))")
+# An absolute http(s) URL is a source reference, not a local evidence path.
+URL = re.compile(r"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%\-]+")
+# "data/a.json和reports/b.json" is two paths, but a Chinese filename keeps 和.
+CONJUNCTION = re.compile(r"[和及与](?=(?:reports|docs|data)/)")
+# "reports/x.txt/.json" is shorthand for reports/x.txt and reports/x.json.
+COMPOUND = re.compile(r"^(?P<base>.+)\.(?P<a>jsonl|json|xml|log|csv|txt|md|png)/\.(?P<b>jsonl|json|xml|log|csv|txt|md|png)$")
+COMPOUND_IN_TEXT = re.compile(
+    r"((?:reports|docs|data)/[\w./\-\u4e00-\u9fff]+?)\.(jsonl|json|xml|log|csv|txt|md|png)/\.(jsonl|json|xml|log|csv|txt|md|png)")
+COMMAND_LINE = re.compile(r"(?:^|\s)(?:python|\.venv[\\/]|&\s*\$py|powershell)|--(?:output|bundle|sequence|snapshot|scan|input|replay|game-log|at)\b")
+
+
+def expand(raw):
+    """Expand conjunctions and compound extension shorthands into real paths."""
+    compound = COMPOUND.match(raw)
+    if compound:
+        return [f"{compound.group('base')}.{compound.group('a')}",
+                f"{compound.group('base')}.{compound.group('b')}"]
+    return [part for part in CONJUNCTION.split(raw) if EVIDENCE_PATH.fullmatch(part)]
 
 
 def sha256(path):
@@ -45,45 +71,86 @@ def git_head(root):
     return out.stdout.decode("utf-8").strip() or None
 
 
+def cite(text):
+    """Paths cited in one line of text (URLs stripped, shorthand expanded)."""
+    clean = URL.sub(" ", text)
+    clean = COMPOUND_IN_TEXT.sub(
+        lambda m: f"{m.group(1)}.{m.group(2)} {m.group(1)}.{m.group(3)}", clean)
+    found = []
+    for match in EVIDENCE_PATH.finditer(clean):
+        found.extend(expand(match.group(1)))
+    return found
+
+
 def cited_paths(text):
     """Unique cited evidence paths in first-seen order."""
     seen = {}
-    for match in EVIDENCE_PATH.finditer(text):
-        path = match.group(1)
+    for path in cite(text):
         seen.setdefault(path, 0)
         seen[path] += 1
     return list(seen)
 
 
+def citations(root):
+    """Map path -> [{"at": "doc#L12", "text": "..."}] for every tracked Markdown file."""
+    out = {}
+    for rel in tracked_files(root):
+        if not rel.endswith(".md"):
+            continue
+        for number, line in enumerate((Path(root) / rel).read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            for path in cite(line):
+                out.setdefault(path, []).append({"at": f"{rel}#L{number}", "text": line.strip()})
+    return out
+
+
+def classify_missing(path, cites):
+    if "example" in path.lower():
+        return "missing_example"
+    if any(COMMAND_LINE.search(cite["text"]) for cite in cites):
+        return "missing_command"
+    return "missing"
+
+
 def build(root, package):
+    root, package = Path(root), Path(package)
     tracked = set(tracked_files(root))
-    markdown = [Path(root) / rel for rel in tracked if rel.endswith(".md")]
-    references, items = {}, {}
-    for doc in markdown:
-        for path in cited_paths(doc.read_text(encoding="utf-8", errors="replace")):
-            references[path] = references.get(path, 0) + 1
-    for path, count in sorted(references.items()):
-        candidate = Path(package) / path
-        if not candidate.exists():
-            candidate = Path(root) / path
-        rel = str(candidate.relative_to(root)).replace("\\", "/") if candidate.exists() else None
-        item = {"references": count, "exists": candidate.is_file(), "tracked": bool(rel and rel in tracked)}
-        if item["exists"]:
-            item["bytes"] = candidate.stat().st_size
-            item["sha256"] = sha256(candidate)
-            item["relative_path"] = rel
+    refs = citations(root)
+    items = {}
+    for path, cites in sorted(refs.items()):
+        candidates = [package / path, root / path]
+        for citation in cites:
+            candidates.append((root / citation["at"].split("#")[0]).parent / path)
+            candidates.append((root / citation["at"].split("#")[0]).parent.parent / path)
+        found = next((candidate for candidate in candidates if candidate.is_file()), None)
+        rel = found.relative_to(root).as_posix() if found is not None else None
+        item = {
+            "references": len(cites),
+            "cited_in": [citation["at"] for citation in cites[:5]],
+            "exists": found is not None,
+            "tracked": bool(rel and rel in tracked),
+        }
+        if found is not None:
+            item.update(bytes=found.stat().st_size, sha256=sha256(found), relative_path=rel,
+                        status="public" if item["tracked"] else "local_only")
+        else:
+            item["status"] = classify_missing(path, cites)
         items[path] = item
-    present = sum(1 for item in items.values() if item["exists"])
-    public = sum(1 for item in items.values() if item["tracked"])
+    public = sum(1 for i in items.values() if i["tracked"])
+    local = sum(1 for i in items.values() if i["exists"] and not i["tracked"])
+    missing = [name for name, i in items.items() if not i["exists"]]
+    illustrative = [name for name in missing if items[name]["status"] in ("missing_example", "missing_command")]
     return {
         "schema": "evidence-manifest/v1",
         "generated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "git_head": git_head(root),
         "summary": {
             "unique_cited_paths": len(items),
-            "present_locally": present,
+            "present_locally": len(items) - len(missing),
             "publicly_tracked": public,
-            "missing_everywhere": len(items) - present,
+            "local_only": local,
+            "missing_everywhere": len(missing),
+            "missing_illustrative": len(illustrative),
+            "missing_unexplained": len(missing) - len(illustrative),
             "public_openable_ratio": round(public / len(items), 4) if items else None,
         },
         "items": items,

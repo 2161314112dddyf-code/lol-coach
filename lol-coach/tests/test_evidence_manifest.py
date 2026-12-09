@@ -49,3 +49,20 @@ def test_committed_manifest_is_well_formed():
         assert set(item) >= {"references", "exists", "tracked"}
         if item["exists"]:
             assert item["sha256"] and len(item["sha256"]) == 64
+
+def test_urls_are_not_counted_as_local_evidence():
+    text = ("见 https://ddragon.leagueoflegends.com/cdn/16.20.1/data/en_US/champion/Ivern.json "
+            "与 data/a.json")
+    assert builder.cited_paths(text) == ["data/a.json"]
+
+
+def test_conjunction_and_compound_shorthands_expand():
+    assert builder.cited_paths("见 data/a.json和reports/b.md") == ["data/a.json", "reports/b.md"]
+    assert builder.cited_paths("见 reports/x.txt/.json") == ["reports/x.txt", "reports/x.json"]
+
+
+def test_missing_references_are_classified():
+    cite = [{"at": "docs/a.md#L1", "text": "python -m scripts.x --output data/gone.json"}]
+    assert builder.classify_missing("data/gone.json", cite) == "missing_command"
+    assert builder.classify_missing("data/example-x.json", cite) == "missing_example"
+    assert builder.classify_missing("data/plain.json", [{"at": "d#L1", "text": "prose"}]) == "missing"

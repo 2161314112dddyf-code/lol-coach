@@ -75,3 +75,8 @@ def test_feed_from_another_source_is_rejected(tmp_path, monkeypatch):
     monkeypatch.setattr(er, "FEED_ROOT", feed_root)
     with pytest.raises(ValueError, match="invalid execution event source"):
         er.finish_execution_review(tmp_path, _index(), None)
+
+def test_observation_window_caps_at_thirty_seconds():
+    assert er.observation_window(100.0, 1000.0, 2000.0) == 130.0
+    assert er.observation_window(100.0, 120.0, 2000.0) == 120.0
+    assert er.observation_window(100.0, 1000.0, 110.0) == 110.0

@@ -504,6 +504,11 @@ def observed_review(request):
                 evidence_ids=list(dict.fromkeys(used)))
 
 
+def observation_window(step_at_seconds, next_at_seconds, end_seconds):
+    """Post-decision window: never past the next stop, the 30 s cap or replay end."""
+    return min(next_at_seconds, step_at_seconds + 30, end_seconds)
+
+
 def finish_execution_review(output, index, args, generator_factory=None, *, ping_index=None, contact_index=None,
                             api_client=None, following_at=None, workers=1, local_model=None):
     """Read post-decision records only after every decision has been sealed."""
@@ -546,7 +551,7 @@ def finish_execution_review(output, index, args, generator_factory=None, *, ping
             raise ValueError('sealed answer changed before execution review')
         next_at = manifest['steps'][i+1]['at_seconds'] if i+1 < len(manifest['steps']) else (
             following_at if following_at is not None else end)
-        through = min(next_at, step['at_seconds']+30, end)
+        through = observation_window(step['at_seconds'], next_at, end)
         if through <= step['at_seconds']:
             return []
         actual = execution_evidence(bundle, answer, index, through, events, ping_index=ping_index,

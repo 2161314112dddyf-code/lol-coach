@@ -312,7 +312,7 @@ Python 3.11+为声明范围，3.13.7为实际验证环境；Linux/macOS替换为
 
 ### 机器相关路径（公开副本不含本机目录）
 
-公开仓库不含贡献者的用户目录。研究脚本统一从环境变量取素材位置：`LOL_REPLAY_DIR` 指向本机回放目录，`LOL_GAME_DIR` 指向游戏 `Game` 目录；未设置时按标准 Windows 路径推断。CI 运行 `python -m scripts.check_public_privacy`，阻止把本机用户目录写回仓库。被报告引用的证据路径、存在性、大小与 SHA-256 由 `scripts.build_evidence_manifest` 生成到[证据清单](docs/evidence-manifest.json)。
+公开仓库不含贡献者的用户目录。研究脚本统一从环境变量取素材位置：`LOL_REPLAY_DIR` 指向本机回放目录，`LOL_GAME_DIR` 指向游戏 `Game` 目录；未设置时按标准 Windows 路径推断。CI 运行 `python -m scripts.check_public_privacy`，阻止把本机用户目录写回仓库。被报告引用的证据路径、存在性、大小与 SHA-256 由 `scripts.build_evidence_manifest` 生成到[证据清单](docs/evidence-manifest.json)；两局课的聚合重算校验（章节、签收数、用量、音轨哈希，不含讲义原文）发布在[课程校验包](docs/evidence/course-verification.json)。
 
 ## 2. 获取官方静态样本（需要网络）
 

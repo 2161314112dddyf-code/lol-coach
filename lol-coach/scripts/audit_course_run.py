@@ -120,11 +120,15 @@ def audit(session):
                 terminal_errors=dict(failures), all_accepted=complete, expected_retrospectives=expected, course_complete=published)
 
 
-if __name__=='__main__':
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('session', type=Path)
     parser.add_argument('--require-course',action='store_true',help='Also require all eligible hindsight windows and the published player lesson')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     result = audit(args.session)
     print(json.dumps(result, indent=2, ensure_ascii=False))
-    raise SystemExit(0 if result['course_complete' if args.require_course else 'all_accepted'] else 2)
+    return 0 if result['course_complete' if args.require_course else 'all_accepted'] else 2
+
+
+if __name__=='__main__':
+    raise SystemExit(main())

@@ -12,7 +12,7 @@
 
 初次写作使用暂停时己方可知的局面。先封存建议，再用已获准的两场潘森、每停随后最多 30 秒的游戏动作写事后讲评。纠错由本机定位到原句，从已冻结的采样、版本机制或公开事件选出直接相关的事实。云端只回复这句话，本机核对修改范围。完整稿的独立审阅走本地文件桥。逐句通过、整卡通过和拿新对局一次生成的通过率各有记录。[逐句接口](../lol_coach/scoped_coaching.py) · [复盘运行手册](../README.md)
 
-2026-11-11 起按项目目标、回放实验和正式运行记录整理。11 月 18 日更新 MCP 实施状态与个人回合复盘路线。
+2026-11-11 起按项目目标、回放实验和正式运行记录整理。11 月 18 日更新 MCP 实施状态与个人回合复盘路线。2026-12-09 补记 12 月产品化子系统的三条决定（ADR-07~09）与对应代码、测试和公开校验包。
 
 ## ADR-01 · 按构建版本验证回放字段（已采用）
 
@@ -42,4 +42,31 @@
 
 2026-12-02 已在红方两处连续停点走通事前封存、随后最多 30 秒的本方可核实事件、独立事后审核、课堂成文和语音。两道初稿均被退回修订，最终答卷、事件引用与草稿审核使用摘要绑定。用户已允许红、蓝两把潘森的脱敏讲评发给 DeepSeek。新对局的整场完成率另按实际运行计数。[逐项结项验收](../reports/结项验收_20261202.md)
 
-在既有 Python、MCP 和可替换模型上扩展。先从暂停前的可知证据还原本人已经在做的动作，用模型比较此刻仍可执行的走法并封存。由宿主另开回看上下文，用后续记录核对实际经过、能确认的后果和玩家下次能用的判断。先交付两个真实个人窗口，再接整局取点，最后在独立对局评估。[正式技术路线与验收](回合复盘方案_v0.1/AGENT_MCP_IMPLEMENTATION.md)
+在既有 Python、MCP 和可替换模型上扩展。先从暂停前的可知证据还原本人已经在做的动作，用模型比较此刻仍可执行的走法并封存。由宿主另开回看上下文，用后续记录核对实际经过、能确认的后果和玩家下次能用的判断。先交付两个真实个人窗口，再接整局取点，最后在独立对局评估。[正式技术路线与验收](回合复盘方案_v0.1/AGENT_MCP_IMPLEMENTATION.md)\n
+
+## 2026-12-09 补记 · 产品化子系统决定（ADR-07~09，均已采用）
+
+以下三条按已交付代码与运行记录反推整理，用于补齐 12 月新增子系统的决策记录；原始取舍见所列报告与提交。
+
+### ADR-07 · 本机只读网页课堂
+**问题：** 讲义与语音已在文件里，玩家要按游戏时刻看地图、听讲解、随时插话，且私有回放与问答不能上传。
+**决定：** scripts/run_classroom.py 只绑 127.0.0.1，自实现最小 HTTP 路由：Host/Origin/Sec-Fetch-Site 校验、64 KiB 请求上限、CSP/nosniff、静态路径 
+esolve()+is_relative_to 防穿越；课堂、音轨、地图按 manifest/edition SHA-256 绑定，读写前后复验清单哈希。
+**代价：** 只服务本机；无鉴权 token（同机其他进程可读课堂）；跨站请求已拒绝，语音渲染每次课堂限 200 次。
+**证据：** scripts/run_classroom.py、lol_coach/web_classroom/、	ests/test_classroom_http.py、
+eports/课堂界面三轮验收_20261202.md。
+
+### ADR-08 · 本机生成语音并逐句验收
+**问题：** 最终交付要求口播与语音，且不希望依赖云端 TTS 或把讲义上传。
+**决定：** scripts/publish_classroom_audio.py 用本机 IndexTTS-2.5（或 Windows 系统音色）逐句合成；WAV/VTT/timeline 与讲义绑定后写 course-binding.json；
+arration-audit.json 记录逐句 PCM/VTT 数量与整轨 SHA-256；缺句只补缺句并可复用本机缓存。
+**代价：** 受本机 GPU/音色限制；整局合成耗时数十分钟；音频不公开，仅将哈希写进证据清单。
+**证据：** scripts/publish_classroom_audio.py、lol_coach/classroom_voice.py、	ests/test_publish_classroom_audio.py、docs/evidence/course-verification.json。
+
+### ADR-09 · 整局自主 Agent 与封存/断点续跑
+**问题：** 需要云端模型逐停写首稿、本机 MCP 提供事实、每停签收后才能读后续，长局可能中断。
+**决定：** 宿主按 sequence.json 逐停冻结输入；主讲走 DeepSeek API，本机审稿器独立复核；通过后写 sealed-step.json 与 
+elease-audit.json；中断用 --resume-job 只请求缺失阶段；验收脚本 udit_fresh_course --require autonomous-course 从原件重算，未通过时退出码 2。
+**代价：** 单局约 2.09M tokens，首稿一次通过率低（12-08 实测 1/23），依赖本机审稿器；新对局稳定性仍需独立盲测。
+**证据：** lol_coach/autonomous_review.py、scripts/review_match.py、scripts/audit_fresh_course.py、
+eports/整局续跑验收_20261208.md、docs/evidence/course-verification.json。

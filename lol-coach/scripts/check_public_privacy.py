@@ -1,7 +1,7 @@
 """Fail CI if a tracked file leaks a contributor-local user-profile path.
 
 Public copies of this project must not contain paths such as
-``C:\\Users\\alice\\Documents\\League of Legends\\Replays``.  Research scripts
+``C:\\Users\\<user>\\Documents\\League of Legends\\Replays``.  Research scripts
 use :mod:`lol_coach.local_paths` (environment variables) instead.
 
 Usage:
@@ -27,6 +27,8 @@ def find_violations(text):
     """Return [(line_number, matched_path, account)] for local user-profile paths."""
     out = []
     for number, line in enumerate(text.splitlines(), 1):
+        if "privacy-gate: allow" in line:
+            continue
         for match in LOCAL_USER_PATH.finditer(line):
             account = match.group(1)
             if account in ALLOWED_ACCOUNTS or account.startswith("<"):

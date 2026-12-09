@@ -1,0 +1,75 @@
+{
+ "schema": "course-verification/v1",
+ "generated_at_utc": "2026-12-09T09:51:51+00:00",
+ "generated_by": "scripts.build_verification_pack (recomputed from the sealed session)",
+ "subject": {
+  "match_id_sha256": "b60801db4df6f5d819dddc3bc98125b962f6f2a36422e0dfc31398f7e24aab50",
+  "champion": "Pantheon",
+  "team_id": 100,
+  "replay_sha256": "cf9bd72a98818d85f6ccf800c929142579831713d9e0c6e9c6194eac20f98e4f",
+  "log_sha256": "38c4e68af377eda994b90cb97e7d86b74697a7d7cf32c23ebbfe3c69eb62e912"
+ },
+ "inputs": {
+  "manifest_sha256": "f41cbafee7ccf6b81f6017b20c12570bb958c57d8081f34c620ae60d3b5241c7",
+  "session_header_sha256": "f8ec30f26bab41f9664df75854741a8089b2d9b5d0376ec5159777ac7a905cff",
+  "sequence_sha256": "416e123e61884acae1f95a763a8a30a047401261840ce36d7b20d844410ebe10",
+  "job_sha256": "ddae58b182b61b90cee27ba6442015b83caf11fea99b7478a2a40d5d393c75c7"
+ },
+ "course_audit": {
+  "planned": 23,
+  "finished": 23,
+  "formally_accepted": 23,
+  "deepseek_response_stops": 23,
+  "verified_provider_stops": 23,
+  "stdio_mcp_stops": 23,
+  "verification_failures": 0,
+  "first_attempt_contiguous_stops": 1,
+  "reviewer_verdicts": 65,
+  "links": {
+   "opening": 1,
+   "linked": 22
+  },
+  "prepared_links": {
+   "opening": 1,
+   "linked": 22
+  },
+  "tool_receipts": {
+   "review_personal_action": 23,
+   "review_round_plan": 12
+  },
+  "accepted_from_new_cloud_drafts": {
+   "autonomous_local_edit": 20,
+   "provider": 3
+  },
+  "reported_deepseek_usage": {
+   "responses": 47,
+   "prompt_tokens": 1853595,
+   "completion_tokens": 231744,
+   "total_tokens": 2085339,
+   "reasoning_tokens": 155422,
+   "prompt_cache_hit_tokens": 322944
+  },
+  "zero_model_call_stops": 0,
+  "new_first_candidate_passes": 1,
+  "stops_with_multiple_attempts": 4
+ },
+ "narration_audit": {
+  "engine": "neural",
+  "chapters": 23,
+  "phase_cues": {
+   "decision": 240,
+   "retrospective": 478
+  },
+  "verified_pcm_cues": 718,
+  "verified_vtt_cues": 718,
+  "seconds": 5244.635555555556,
+  "audio_sha256": "16ab3e1105e6471d8a397ee9e8389a7820ab5144d672b49ebf56ab964b0d9d43",
+  "binding_sha256": "e9760e0374e48928adbe683736cec8c9e254603313a4740b281f0fb5ccb5eb57",
+  "manifest_sha256": "f41cbafee7ccf6b81f6017b20c12570bb958c57d8081f34c620ae60d3b5241c7"
+ },
+ "boundaries": [
+  "No lesson prose, player question or raw tool receipt is included.",
+  "The original session and audio stay private; hashes let a holder compare.",
+  "A passing recomputation is software/evidence evidence, not tactical quality."
+ ]
+}

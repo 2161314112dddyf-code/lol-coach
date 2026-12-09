@@ -306,14 +306,14 @@ def audit(session, sequence_path):
                 links=dict(links), prepared_links=dict(prepared_links), continuous_fresh_decisions_complete=complete, steps=rows)
 
 
-if __name__ == '__main__':
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('session',type=Path)
     parser.add_argument('sequence',type=Path)
     parser.add_argument('--output',type=Path)
     parser.add_argument('--require', choices=('provider-only','reviewed-course','sealed-chain','autonomous-decisions','autonomous-course'), default='provider-only',
                         help='Require fresh provider authorship, a fresh edited course, or all linked accepted checkpoints regardless of author.')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     report = audit(args.session,args.sequence)
     if args.output:
         if args.output.is_file():
@@ -325,4 +325,8 @@ if __name__ == '__main__':
     required = {'provider-only':'continuous_fresh_decisions_complete','reviewed-course':'continuous_edited_delivery_complete',
                 'sealed-chain':'continuous_sealed_decisions_complete',
                 'autonomous-decisions':'continuous_autonomous_decisions_complete','autonomous-course':'autonomous_course_complete'}[args.require]
-    raise SystemExit(0 if report[required] else 2)
+    return 0 if report[required] else 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
