@@ -523,3 +523,54 @@ def render(course, results, diagnosis, *, diagnosis_ok=True):
 
 def han_count(text):
     return len(re.findall(r'[一-鿿]', text))
+
+
+# ----------------------------------------------------------------------------- classroom
+
+def published(directory, session):
+    """Load an accepted coach edition for the classroom, only if it was built from this exact course."""
+    directory, session = Path(directory), Path(session)
+    audit = json.loads((directory / 'audit.json').read_text(encoding='utf-8'))
+    lessons = json.loads((session / 'player-review.lessons.json').read_text(encoding='utf-8'))
+    if not lessons.get('edition_sha256') or audit.get('source_edition_sha256') != lessons['edition_sha256']:
+        raise ValueError('教练版讲稿不是用这份课堂的讲义生成的。')
+    chapters = {}
+    for path in sorted((directory / 'chapters').glob('*.json')):
+        row = json.loads(path.read_text(encoding='utf-8'))
+        if row.get('accepted') and isinstance(row.get('chapter'), dict) and type(row.get('step')) is int:
+            chapters[row['step']] = dict(row['chapter'], step=row['step'], clock=row['clock'])
+    diagnosis = None
+    if (directory / 'diagnosis.json').is_file():
+        saved = json.loads((directory / 'diagnosis.json').read_text(encoding='utf-8'))
+        diagnosis = saved.get('diagnosis') if saved.get('ok') else None
+    if not chapters:
+        raise ValueError('教练版讲稿里没有通过校验的停点。')
+    return {'writer_model': audit.get('writer_model'), 'reviewer_model': audit.get('reviewer_model'),
+            'diagnosis': diagnosis, 'chapters': chapters}
+
+
+def find_published(private, session):
+    """Newest coach edition under data/private whose source matches the session, or None."""
+    try:
+        sha = json.loads((Path(session) / 'player-review.lessons.json').read_text(encoding='utf-8'))['edition_sha256']
+    except (OSError, ValueError, KeyError):
+        return None
+    found = []
+    for audit in Path(private).glob('coach-edition-*/audit.json'):
+        try:
+            if json.loads(audit.read_text(encoding='utf-8')).get('source_edition_sha256') == sha:
+                found.append(audit.parent)
+        except (OSError, ValueError):
+            continue
+    return max(found, key=lambda p: (p / 'audit.json').stat().st_mtime_ns, default=None)
+
+
+def spoken(chapter):
+    """The parts a coach would read aloud, in reading order."""
+    parts = [chapter['call'], *chapter['why'], chapter.get('matchup_note', ''),
+             *(f"看到{x['see'].removeprefix('看到')}，就{x['do']}" for x in chapter['if_then']),
+             chapter['next_look'], *chapter.get('plan_ahead', ()), chapter.get('common_mistake', '')]
+    review = chapter.get('review')
+    if review:
+        parts += [review['what_you_did'], f"点评：{review['verdict_label']}。{review['verdict']}", review['takeaway']]
+    return '\n'.join(p.strip() for p in parts if p and p.strip())

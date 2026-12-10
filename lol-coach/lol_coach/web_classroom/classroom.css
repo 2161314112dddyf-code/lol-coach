@@ -1511,3 +1511,15 @@ dialog h2 { font: 700 24px/1.4 var(--display); color: #f4deae; }
   .map-return:has(button[hidden]) { display: none; }
   .self-tag { font-size: 12px; }
 }
+
+/* Coach edition */
+.teach-body h4 { margin: 18px 0 6px; color: var(--gold); font-size: 17px; letter-spacing: .02em; }
+.coach-list { margin: 0 0 6px; padding-left: 1.3em; }
+.coach-list li { margin: 4px 0; }
+.coach-limits { color: var(--muted); font-size: 15px; }
+.coach-diagnosis { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 12px; }
+.coach-diagnosis ol { padding-left: 1.3em; }
+.coach-diagnosis li { margin-bottom: 14px; }
+.coach-stops { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.coach-stop { min-height: 32px; padding: 2px 10px; color: var(--gold); background: var(--inset); border: 1px solid var(--line); border-radius: 3px; font: inherit; cursor: pointer; }
+.coach-stop:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }

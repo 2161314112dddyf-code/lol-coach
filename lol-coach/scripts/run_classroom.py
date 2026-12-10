@@ -1,5 +1,7 @@
 """Serve one sealed post-game lesson to a local browser."""
 import argparse
+import base64
+from hashlib import sha256
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -10,7 +12,8 @@ import re
 import sys
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from lol_coach import classroom_assets, classroom_narration, classroom_view, classroom_voice, player_dialogue
+from lol_coach import (classroom_assets, classroom_narration, classroom_view, classroom_voice, coach_edition,
+                       player_dialogue)
 from lol_coach.classroom_clock import ReplayClock, resolve_replay
 from lol_coach.classroom_model import ClassroomModel
 from lol_coach.dialogue_session import load_checkpoint
@@ -20,7 +23,8 @@ from lol_coach.file_model_bridge import ROOT, file_sha256
 
 DEFAULT_SESSION = ROOT / 'data/private/reasoning_sessions/course-blue-edition-1207-r2'
 STATIC = ROOT / 'lol_coach/web_classroom'
-STEP_ROUTE = re.compile(r'/api/steps/([1-9][0-9]{0,5})(?:/(review|dialogue(?:/retry)?|voice))?')
+STEP_ROUTE = re.compile(r'/api/steps/([1-9][0-9]{0,5})(?:/(review|coach|dialogue(?:/retry)?|voice))?')
+INLINE = re.compile(rb'<(script|style)>(.*?)</\1>', re.S)
 GAME_IMAGE = re.compile(r'/assets/(map11\.png|champions/[A-Za-z0-9_-]+\.png|splashes/[A-Za-z0-9_-]+\.jpg)')
 MAX_BODY = 64 * 1024
 MAX_VOICE_RENDERS = 200
@@ -33,7 +37,7 @@ class RequestError(ValueError):
 
 
 def make_server(session, port=8765, *, static_dir=STATIC, store=None, replay=None, narration=None, model_api_factory=None,
-                local_answers=False):
+                local_answers=False, coach_dir=None):
     """Bind the chosen session and its private conversation store for the server lifetime."""
     session = Path(session).resolve()
     static_dir = Path(static_dir).resolve()
@@ -63,6 +67,10 @@ def make_server(session, port=8765, *, static_dir=STATIC, store=None, replay=Non
     coach = ClassroomModel(model_api_factory, session, store) if model_api_factory or local_answers else None
     if coach:
         summary['dialogue_provider'] = 'sealed_local' if local_answers else 'deepseek'
+    edition = coach_edition.published(coach_dir, session) if coach_dir else None
+    if edition:
+        summary['coach_edition'] = True
+    known_steps = {row['step'] for row in summary.get('stops') or ()}
 
     class Server(ThreadingHTTPServer):
         def server_close(self):
@@ -70,22 +78,43 @@ def make_server(session, port=8765, *, static_dir=STATIC, store=None, replay=Non
             if coach is not None:
                 coach.close()
 
-    voice_renders = [0]  # one list cell keeps the counter visible from Handler methods
+    voice_renders = set()  # distinct scripts rendered; repeats come from the voice cache
 
     class Handler(BaseHTTPRequestHandler):
         timeout = 10
 
-        def _send(self, status, data, content_type):
+        def _send(self, status, data, content_type, *, revalidate=False):
+            etag = None
+            if revalidate:
+                etag = '"' + sha256(data).hexdigest()[:32] + '"'
+                if etag in (self.headers.get('If-None-Match') or ''):
+                    status, data = HTTPStatus.NOT_MODIFIED, b''
             self.send_response(status)
-            self.send_header('Content-Type', content_type)
+            if status != HTTPStatus.NOT_MODIFIED:
+                self.send_header('Content-Type', content_type)
             self.send_header('Content-Length', str(len(data)))
-            self.send_header('Cache-Control', 'no-store')
+            # Pages and pinned game art may revalidate; lesson data never sits in a browser cache.
+            self.send_header('Cache-Control', 'no-cache' if revalidate else 'no-store')
+            if etag:
+                self.send_header('ETag', etag)
             self.send_header('X-Content-Type-Options', 'nosniff')
-            ancestors = "'self'" if narration else "'none'"
-            self.send_header('Content-Security-Policy', f"frame-ancestors {ancestors}; base-uri 'self'")
+            self.send_header('Referrer-Policy', 'no-referrer')
+            self.send_header('Content-Security-Policy', self._policy(data if content_type.startswith('text/html') else b''))
             self.end_headers()
             if self.command != 'HEAD':
                 self.wfile.write(data)
+
+        def _policy(self, page):
+            """Only this server's own files run; inline blocks of a served page are allowed by hash."""
+            inline = {b'script': [], b'style': []}
+            for kind, body in INLINE.findall(page):
+                inline[kind].append("'sha256-" + base64.b64encode(sha256(body).digest()).decode() + "'")
+            ancestors = "'self'" if narration else "'none'"
+            return '; '.join((
+                "default-src 'none'", "script-src " + ' '.join(["'self'", *inline[b'script']]),
+                "style-src " + ' '.join(["'self'", *inline[b'style']]), "img-src 'self' data:",
+                "media-src 'self'", "connect-src 'self'", "frame-src 'self'", f'frame-ancestors {ancestors}',
+                "base-uri 'self'", "form-action 'none'"))
 
         def _json(self, data, status=HTTPStatus.OK):
             raw = json.dumps(data, ensure_ascii=False, allow_nan=False).encode('utf-8')
@@ -146,7 +175,8 @@ def make_server(session, port=8765, *, static_dir=STATIC, store=None, replay=Non
                 if directory is None:
                     raise RequestError(404, '本课堂尚无对应的完整音轨。')
                 if not route[2]:
-                    return self._send(200, (static_dir / 'listen.html').read_bytes(), 'text/html; charset=utf-8')
+                    return self._send(200, (static_dir / 'listen.html').read_bytes(), 'text/html; charset=utf-8',
+                                      revalidate=True)
                 target = directory / route[2]
                 if target.suffix == '.wav':
                     return self._audio_file(target)
@@ -170,29 +200,44 @@ def make_server(session, port=8765, *, static_dir=STATIC, store=None, replay=Non
                 if info is None:
                     raise RequestError(404, '当前版本的地图元数据尚未就绪。')
                 return self._json(info)
+            if path == '/api/coach-edition' and read:
+                if edition is None:
+                    raise RequestError(404, '本课堂没有配套的教练版讲稿。')
+                return self._json({k: v for k, v in edition.items() if k != 'chapters'}
+                                  | {'steps': sorted(edition['chapters'])})
             route = STEP_ROUTE.fullmatch(path)
             if route:
                 step, section = int(route[1]), route[2]
+                if known_steps and step not in known_steps:
+                    raise RequestError(404, '这一局没有这个暂停点。')
+                if read and section == 'coach':
+                    chapter = (edition or {}).get('chapters', {}).get(step)
+                    if chapter is None:
+                        raise RequestError(404, '这一停没有教练版讲稿。')
+                    return self._json(chapter)
                 if read and section is None:
                     detail = classroom_view.step_detail(session, step, replay_clock=clock)
                     return self._json(detail)
                 if read and section == 'review':
                     return self._json(classroom_view.step_review(session, step))
                 if read and section == 'voice':
-                    voice_renders[0] += 1
-                    if voice_renders[0] > MAX_VOICE_RENDERS:
-                        raise RequestError(429, '本次课堂的语音渲染次数已达上限，请重启课堂。')
                     params = parse_qs(url.query, keep_blank_values=True)
                     if params == {'phase': ['before']}:
                         lesson = classroom_view.step_detail(session, step)['lesson']
                         script = classroom_voice.lesson_text(lesson)
                     elif params == {'phase': ['after']}:
                         script = classroom_voice.review_text(classroom_view.step_review(session, step))
+                    elif params == {'phase': ['coach']} and (edition or {}).get('chapters', {}).get(step):
+                        script = classroom_voice.spoken_coaching(coach_edition.spoken(edition['chapters'][step]))
                     else:
-                        raise RequestError(400, '请选择事前讲解或事后回看。')
+                        raise RequestError(400, '请选择事前讲解、事后回看或教练版。')
                     if not script:
                         raise RequestError(404, '这一段没有可朗读的讲解。')
-                    return self._send(200, classroom_voice.render_text(script), 'audio/wav')
+                    if script not in voice_renders and len(voice_renders) >= MAX_VOICE_RENDERS:
+                        raise RequestError(429, '本次课堂的语音渲染次数已达上限，请重启课堂。')
+                    audio = classroom_voice.render_text(script)
+                    voice_renders.add(script)
+                    return self._send(200, audio, 'audio/wav')
                 if section in ('dialogue', 'dialogue/retry'):
                     if section == 'dialogue/retry':
                         if self.command != 'POST' or coach is None:
@@ -222,7 +267,8 @@ def make_server(session, port=8765, *, static_dir=STATIC, store=None, replay=Non
                 target = classroom_assets.asset_path(path, summary['build'])
                 if target is None:
                     raise RequestError(404, '当前版本缺少对应素材。')
-                return self._send(200, target.read_bytes(), 'image/jpeg' if path.endswith('.jpg') else 'image/png')
+                return self._send(200, target.read_bytes(), 'image/jpeg' if path.endswith('.jpg') else 'image/png',
+                                  revalidate=True)
             if '\\' in path or '\x00' in path or ':' in path or '..' in path.split('/'):
                 raise RequestError(404, '找不到页面。')
             target = (static_dir / (path.lstrip('/') or 'index.html')).resolve()
@@ -231,7 +277,9 @@ def make_server(session, port=8765, *, static_dir=STATIC, store=None, replay=Non
             mime = mimetypes.guess_type(target.name)[0] or 'application/octet-stream'
             if target.suffix == '.js':
                 mime = 'text/javascript'
-            self._send(200, target.read_bytes(), mime)
+            if mime.startswith('text/') and 'charset' not in mime:
+                mime += '; charset=utf-8'
+            self._send(200, target.read_bytes(), mime, revalidate=True)
 
         def _audio_file(self, target):
             with target.open('rb') as stream:
@@ -248,6 +296,7 @@ def make_server(session, port=8765, *, static_dir=STATIC, store=None, replay=Non
                     if not span or not (span[1] or span[2]) or not 0 <= start <= end:
                         self.send_response(416)
                         self.send_header('Content-Range', f'bytes */{size}')
+                        self.send_header('Content-Length', '0')
                         self.end_headers()
                         return
                 self.send_response(206 if requested else 200)
@@ -339,6 +388,7 @@ def main():
     parser.add_argument('--model-api', action='store_true', help='Answer classroom questions using the configured model API')
     parser.add_argument('--local-answers',action='store_true',help='Answer from the sealed lesson and local facts without connecting a model')
     parser.add_argument('--open-browser', action='store_true', help='Open the local lesson once the server is ready')
+    parser.add_argument('--coach-edition', type=Path, help='Coach edition folder built for this course (default: newest matching one)')
     args = parser.parse_args()
     if args.latest:
         try:
@@ -349,12 +399,15 @@ def main():
             args.session,args.narration=selected
         elif not (args.session/'manifest.json').is_file():
             parser.error('本机还没有这个位置的可播放课堂。用 scripts.review_match 生成一局，或用 scripts.publish_classroom_audio 给已有讲义配音。')
+    if args.coach_edition is None:
+        args.coach_edition = coach_edition.find_published(ROOT / 'data/private', args.session)
     model_api_factory = None
     if args.model_api:
         from lol_coach.model_api import ModelAPI
         model_api_factory = ModelAPI.from_env
     with make_server(args.session, args.port, store=args.store, replay=args.replay, narration=args.narration,
-                     model_api_factory=model_api_factory,local_answers=args.local_answers) as server:
+                     model_api_factory=model_api_factory,local_answers=args.local_answers,
+                     coach_dir=args.coach_edition) as server:
         url = f'http://127.0.0.1:{server.server_port}/'
         print(url, flush=True)
         if args.open_browser:
