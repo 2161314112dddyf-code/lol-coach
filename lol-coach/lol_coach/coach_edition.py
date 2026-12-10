@@ -42,6 +42,7 @@ LATIN_CHAMPION = re.compile(r'(?<![A-Za-z])(' + '|'.join(sorted(NICKNAMES, key=l
                             re.I)
 
 ANSWER_FIELDS = ('objective', 'immediate_action', 'open_questions')
+OPENING_SECONDS = 90
 JUMP_UNITS, JUMP_SPEED = 1500, 1000  # game units; walking never covers this in one sample gap
 
 
@@ -120,6 +121,8 @@ def execution_summary(execution, player_id, fountain=(394, 462)):
         names = {'enemy_missing': '敌人消失', 'on_my_way': '正在路上', 'assist_me': '请求协助',
                  'danger': '危险', 'retreat': '撤退', 'enemy_vision': '敌方视野', 'push': '推进'}
         out['你发的信号'] = [f"{_clock(r['at'])} {names.get(r['ping_kind'], r['ping_kind'])}" for r in pings]
+    if execution['decision_at'] < OPENING_SECONDS:
+        out['开局说明'] = '开局阶段从泉水走向分路是正常移动，长距离位移本身不说明脱节'
     out['回放不能证明'] = '技能是否命中、你的意图、队友是否注意到、如果换一种做法会怎样'
     return out
 
@@ -283,6 +286,7 @@ WRITER = f"""你是一位高分段英雄联盟教练，给一位高分段玩家�
 - title：一句话点出这一停真正要做的决定，不超过24字。
 - situation：2～3句交代局面：谁在附近、刚发生什么、上一停的计划进行到哪。
 - call：这一刻的明确判断，一个具体动作，不要“视情况而定”。
+- 封存建议是当时系统给的参考，不一定对。如果它在这个时刻明显不合高分段常识（例如开局还在泉水就要求原地停下，或已经回城还要求回下路接射手），call 按常识给出更合理的判断，并在 why 里说明为什么和原建议不同；但不能引入输入里没有的事实。
 - 听众是高分段玩家：不要让他“确认自己能否操作、是否灰屏、W亮没亮”这类他默认会看的东西。技能是否就绪只作为 if_then 的条件出现，不要写进 call 和 next_look。
 - why：2～4条理由，每条讲一个独立的道理（站位、对位、兵线、视野、队友），不要重复同一句话。
 - matchup_note：结合本局对位讲一到两句能用上的知识，例如对面技能射程、塔姆吞队友能救大嘴、潘森W的作用。技能数字只能取自技能资料，并写明“按技能资料”。没有可讲的就写空字符串。
@@ -291,11 +295,11 @@ WRITER = f"""你是一位高分段英雄联盟教练，给一位高分段玩家�
 - plan_ahead：按照 call 走下去，接下来10～20秒分2～3步怎么打，每步写清目的（例如先到哪、等什么信号、再做什么）。
 - common_mistake：这类局面同分段玩家最常犯的错，以及它会让对面得到什么。要结合本停的具体对手和位置讲，不要泛泛而谈。
 - 回放里有“位置跳变”时，按“跳变说明”理解，不要把跳变当成走路方向来点评。
-- review：用“回放里的实际动作”和“事后讲评原稿”说明他实际做了什么。把他的第一条点地方向、总体移动方向、发的信号与 call 逐项对照，说清哪里一致、哪里不一致，再给 verdict_label（{'、'.join(VERDICTS)}）并解释（只有回放里没有本人移动时才用“无法判断”），最后给一条下局能练的 takeaway。输入里“回放里的实际动作”为 null 时 review 填 null。不能声称技能命中、击杀或他的意图。
+- review：用“回放里的实际动作”和“事后讲评原稿”说明他实际做了什么。点评的标准是他的选择在当时是否合理，而不是是否照做了封存建议；正常操作（开局走向线上、回城后返回、跟随队友转线）不要因为和建议不一致就判错。位置跳到泉水时，说明可能是阵亡或回城，分别给一句建议，不要断定是哪一种。把他的第一条点地方向、总体移动方向、发的信号与 call 逐项对照，说清哪里一致、哪里不一致，再给 verdict_label（{'、'.join(VERDICTS)}）并解释（只有回放里没有本人移动时才用“无法判断”），最后给一条下局能练的 takeaway。输入里“回放里的实际动作”为 null 时 review 填 null。不能声称技能命中、击杀或他的意图。
 - limits：证据边界只在这里写一句，正文其他地方不要反复说“不能证明”。
 - habit_tags：从给定列表选1～2个最贴切的。
 - 不同停点之间不要重复同样的大道理；输入里会给出其他停点的要点，已讲过的原则用半句带过，把篇幅留给这一停的新东西。
-- 全章汉字1100～1500，篇幅用在理由、计划、对位和点评上，不要靠重复凑字。用平实的中文，像教练当面讲，不要报告腔。"""
+- 全章汉字1300～1700，篇幅用在理由、计划、对位和点评上，不要靠重复凑字。用平实的中文，像教练当面讲，不要报告腔。"""
 
 REVIEWER = """你是独立审稿人。给你一个暂停点的原始材料，以及另一位教练根据材料重写的讲稿。只检查讲稿有没有说错事实，不评文笔，不评教学观点。
 只报以下三类会误导玩家的错误，每条给出讲稿里逐字摘录的原句片段和原因：
@@ -316,7 +320,8 @@ REVIEW_SCHEMA = {
 DIAGNOSIS = """你是同一位高分段教练。下面是这局辅助潘森每个暂停点已经定稿的判断和点评。请写整局诊断：
 - problems：恰好3个这局反复出现、最值得改的问题，按对局影响从大到小排。每个问题写 title（一句话）、evidence（引用具体停点说明它怎样反复出现，只用给出的内容）、stops（相关停点编号，至少2个）、why_it_matters（为什么影响输赢）、drill（下一局可以照着练的一个具体动作）。
 - strengths：1～2个做得好的地方，同样给 stops。
-- next_game_focus：下一局只记一句话。
+- next_game_focus：下一局只记的一句话（直接写内容，不要以“下一局只记一句”开头）。
+三个问题必须彼此不同，不能是同一个习惯换个说法；“对线期”只用于前约14分钟的停点。
 规则：只用给出的内容，不编新事实；阿拉伯数字只能是停点编号或原文里出现过的时刻；英雄用中文简称。"""
 
 DIAGNOSIS_SCHEMA = {
@@ -487,7 +492,8 @@ def render(course, results, diagnosis, *, diagnosis_ok=True):
         for s in diagnosis['strengths']:
             stops = '、'.join(f'第{x}停' for x in s['stops'] if x in by_step)
             out.append(f'- {s["point"]}（{stops}）')
-        out += ['', f'**下一局只记一句：** {diagnosis["next_game_focus"]}', '']
+        focus = re.sub(r'^下一局只记一句[：:]\s*', '', diagnosis['next_game_focus'])
+        out += ['', f'**下一局只记一句：** {focus}', '']
     for r in results:
         c = r.chapter
         out.append(f'## 第{r.step}停 · {r.clock}　{c["title"] if c else "（本停未能生成）"}')
