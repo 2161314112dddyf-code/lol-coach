@@ -11,7 +11,9 @@ from dataclasses import asdict
 from pathlib import Path
 
 from lol_coach import coach_edition as ce
+from lol_coach.file_model_bridge import ROOT
 from lol_coach.model_api import ModelAPI, _setting
+from lol_coach.reasoning_frame import digest
 
 
 def client(model, markers, timeout):
@@ -33,11 +35,13 @@ def main(argv=None):
     p.add_argument('--workers', type=int, default=4)
     p.add_argument('--timeout', type=float, default=600)
     p.add_argument('--no-diagnosis', action='store_true')
+    p.add_argument('--own-state-root', type=Path, default=ROOT / 'data/private/player_state',
+                   help='Native-replay samples of your own level/death (lol_coach.player_state); missing is fine')
     a = p.parse_args(argv)
 
     bundle = json.loads(a.kits.read_text(encoding='utf-8'))
     external = next(v for k, v in bundle['reference_library'].items() if k.startswith('external_'))
-    course = ce.load_course(a.session, external['champions'])
+    course = ce.load_course(a.session, external['champions'], a.own_state_root)
     stops = [s for s in course['stops'] if not a.steps or s.step in a.steps]
     out = a.output
     (out / 'chapters').mkdir(parents=True, exist_ok=True)
@@ -48,12 +52,16 @@ def main(argv=None):
 
     def run(stop):
         path = out / 'chapters' / f'{stop.step:02d}.json'
-        if path.exists():
+        stamp = path.with_suffix('.input')
+        source = digest(stop.source())
+        # A cached chapter is reused only if it was written from the same stop material.
+        if path.exists() and (not stamp.exists() or stamp.read_text(encoding='utf-8') == source):
             saved = json.loads(path.read_text(encoding='utf-8'))
-            if saved.get('accepted'):
+            if saved.get('accepted') and (stamp.exists() or not stop.own_state):
                 return ce.ChapterResult(**saved)
         r = ce.write_chapter(course, stop, writer, reviewer)
         path.write_text(json.dumps(asdict(r), ensure_ascii=False, indent=1), encoding='utf-8')
+        stamp.write_text(source, encoding='utf-8')
         print(f'第{stop.step}停 {"通过" if r.accepted else "未通过"}，尝试 {len(r.attempts)} 次', flush=True)
         return r
 

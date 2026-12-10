@@ -186,14 +186,83 @@ class Stop:
     review: dict
     sealed: dict
     executed: dict | None
+    own_state: dict | None = None
 
     def source(self):
-        return _localise_tree({'停点': self.step, '时刻': self.clock, '封存时的建议': self.lesson,
-                               '封存时的补充': self.sealed, '事后讲评原稿': self.review,
-                               '回放里的实际动作': self.executed})
+        out = {'停点': self.step, '时刻': self.clock, '封存时的建议': self.lesson,
+               '封存时的补充': self.sealed, '事后讲评原稿': self.review, '回放里的实际动作': self.executed}
+        if self.own_state:
+            out['你自己的状态'] = self.own_state
+        return _localise_tree(out)
 
 
-def load_course(session, external_champions):
+OWN_STATE_FILE = 'native_replay_liveclient_allplayers_self.json'
+RECENT_STATE = 120   # a level sample older than this is not "your level now"
+RECENT_RESPAWN = 90  # a respawn this recent still shapes the stop
+
+
+def own_state_samples(root, replay_sha256, entity, team):
+    """The player's own level/death samples taken in the native replay client (lol_coach.player_state).
+
+    Only the reviewed player's own row is read; every sample must still carry its original checksum.
+    """
+    from .player_state import valid_status
+    from .reasoning_frame import digest
+    path = Path(root) / replay_sha256 / entity / OWN_STATE_FILE
+    if not path.is_file():
+        return []
+    receipt = json.loads(path.read_text(encoding='utf-8'))
+    if (receipt.get('schema') != 'own-replay-state/v1' or receipt.get('source_sha256') != replay_sha256
+            or receipt.get('entity_id') != entity or receipt.get('team_id') != team):
+        raise ValueError('本人状态采样与这局回放或本人不符。')
+    samples = []
+    for row in receipt['samples']:
+        source = 'native_replay_liveclient_allplayers_self'
+        if (row.get('source') != source or not valid_status(source, row['value'])
+                or row['sha256'] != digest(dict(replay=replay_sha256, team=team, entity=entity,
+                                               time=row['time'], value=row['value']))):
+            raise ValueError('本人状态采样校验失败。')
+        samples.append((row['time'], row['value']))
+    return sorted(samples, key=lambda r: r[0])
+
+
+def own_deaths(samples):
+    """(died_after, died_by, respawn_at) for each alive→dead pair of consecutive samples."""
+    out = []
+    for (t0, v0), (t1, v1) in zip(samples, samples[1:]):
+        if not v0['is_dead'] and v1['is_dead']:
+            out.append((t0, t1, t1 + v1['respawn_timer_seconds']))
+    return out
+
+
+def own_state_notes(samples, at, until):
+    """What the samples say about this stop: known at the pause, and what happened before the next stop."""
+    if not samples:
+        return None
+    notes = {}
+    before = [(t, v) for t, v in samples if t <= at]
+    if before and at - before[-1][0] <= RECENT_STATE and not (
+            before[-1][1]['is_dead'] and before[-1][0] + before[-1][1]['respawn_timer_seconds'] <= at):
+        t, v = before[-1]
+        notes['暂停前最近一次'] = (f'{_clock(t)} 你 {v["level"]} 级' +
+                               (f'，正在等复活，剩约 {v["respawn_timer_seconds"]:.0f} 秒' if v['is_dead'] else '，活着'))
+    for died_after, died_by, respawn in own_deaths(samples):
+        if respawn <= at and at - respawn <= RECENT_RESPAWN:
+            notes['刚复活'] = (f'{_clock(died_after)} 时你还活着，{_clock(died_by)} 时已阵亡；'
+                            f'按剩余复活时间推算约 {_clock(respawn)} 在泉水复活，这一停是复活后从泉水往回走')
+        elif at < died_by and died_after < until:
+            notes['这一停之后阵亡'] = (f'{_clock(died_after)} 时你还活着，{_clock(died_by)} 时已阵亡（这是确实的本人状态，不是推测）；'
+                                 f'约 {_clock(respawn)} 复活。下一停之前就发生了，这一停的选择要按“有没有把自己带向这次阵亡”来评')
+    later = [(t, v) for t, v in samples if at < t < until and not v['is_dead']]
+    if later:
+        t, v = later[0]
+        notes['这一停之后的采样'] = f'{_clock(t)} 你 {v["level"]} 级，活着'
+    if notes:
+        notes['来源'] = '原生回放客户端在固定时刻读到的你本人的等级与阵亡状态，只有少数时刻，采样之间的情况未知'
+    return notes or None
+
+
+def load_course(session, external_champions, own_state_root=None):
     session = Path(session)
     header = json.loads((session / 'session-header.json').read_text(encoding='utf-8'))
     lessons = json.loads((session / 'player-review.lessons.json').read_text(encoding='utf-8'))
@@ -216,7 +285,15 @@ def load_course(session, external_champions):
         execution = json.loads(exe_path.read_text(encoding='utf-8')) if exe_path.exists() else None
         summary = (execution_summary(execution, execution['player_entity_id'],
                                      champion=header['verified_subject']['local_champion']) if execution else None)
+        bundle = json.loads((folder / 'bundle.json').read_text(encoding='utf-8'))
         stops.append(Stop(ch['step'], ch['clock'], ch['lesson'], ch['review'], sealed, summary))
+        stops[-1].at = bundle['frame']['decision']['at_seconds']
+        stops[-1].entity = bundle['frame']['decision']['player_entity_id']
+    if own_state_root is not None:
+        samples = own_state_samples(own_state_root, subject['replay_sha256'], stops[0].entity,
+                                    subject['local_team_id']) if stops else []
+        for here, after in zip(stops, stops[1:] + [None]):
+            here.own_state = own_state_notes(samples, here.at, after.at if after else math.inf)
     roster = subject['roster']
     lineup = [{'英雄': NICKNAMES.get(r['champion'], r['champion']),
                '阵营': '己方' if r['team_id'] == subject['local_team_id'] else '敌方',
@@ -326,6 +403,7 @@ WRITER = f"""你是一位高分段英雄联盟教练，给一位高分段玩家�
 - attack_window：每一停都要认真评估一次主动进攻或施压，不能默认“先别上”。verdict 选可以打、有条件可以打或这一停不该打；when 写在画面上看到什么时可以动手（例如塔姆不在大嘴身边、大嘴为补刀前压、女警同屏能跟伤害），how 写具体怎么打（用哪个技能先手、和谁配合、打完往哪撤），risk 写最大风险和对面的反手。按通用对位常识，潘森是前期强势的进攻型辅助，大嘴前期弱、靠后期；塔姆能吞队友救人，护盾和减速让先手容易被反打。这些是常识，不是本局记录，不能当成本局已经发生的事。“这一停不该打”时，when 写还差哪个条件。
 - 不要每停都写成“回女警身边、W留着”。如果这一停的动作确实和其他停点一样，call 用一句话带过，把篇幅放在这一停独有的信息和 attack_window 上。
 - common_mistake：这类局面同分段玩家最常犯的错，以及它会让对面得到什么。要结合本停的具体对手和位置讲，不要泛泛而谈。
+- 有“你自己的状态”时，那是原生回放客户端读到的本人等级和阵亡状态，是确实的事实（但只有少数时刻）。写“刚复活”的停点：你是从泉水往回走，评方向和时机时把这一点算进去，不要当成走错路。写“这一停之后阵亡”的停点：这是这一停最重要的事，situation 里点明，review 必须回答这一停的哪一步把自己带向了那次阵亡、当时更好的选择是什么；阵亡发生在两个采样之间，具体怎么死的材料没有，别编击杀者和过程。
 - 回放里有“位置跳变”时，每条后面已写明按时间判断的原因：照它讲，用“很可能”而不是断定，不要把跳变当成走路方向来点评。判断为阵亡时，这一停的点评要回到阵亡前的选择：哪一步让自己暴露、当时应该怎么做；判断为回城时，评价回城时机是否合理，不要当成被抓。
 - review：用“回放里的实际动作”和“事后讲评原稿”说明他实际做了什么。点评的标准是他的选择在当时是否合理，而不是是否照做了封存建议；正常操作（开局走向线上、回城后返回、跟随队友转线）不要因为和建议不一致就判错。位置跳到泉水时，说明可能是阵亡或回城，分别给一句建议，不要断定是哪一种。把他的第一条点地方向、总体移动方向、发的信号与 call 逐项对照，说清哪里一致、哪里不一致，再给 verdict_label（{'、'.join(VERDICTS)}）并解释（只有回放里没有本人移动时才用“无法判断”），最后给一条下局能练的 takeaway。输入里“回放里的实际动作”为 null 时 review 填 null。不能声称技能命中、击杀或他的意图。
 - limits：证据边界只在这里写一句，正文其他地方不要反复说“不能证明”。

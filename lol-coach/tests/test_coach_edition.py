@@ -169,3 +169,41 @@ def test_answer_routes_questions_to_the_matching_part_of_the_chapter():
     assert answer(chapter, '我当时做得对吗') is None  # no review in this chapter
     assert answer(chapter, '对线怎么想') is None  # empty matchup note
     assert answer(None, '为什么') is None and answer(chapter, '金币多少') is None
+
+
+def test_own_state_marks_the_death_after_a_stop_and_the_respawn_before_the_next():
+    from lol_coach.coach_edition import own_state_notes
+    alive = {'level': 4, 'is_dead': False, 'respawn_timer_seconds': None}
+    dead = {'level': 4, 'is_dead': True, 'respawn_timer_seconds': 12.0}
+    samples = [(300.0, alive), (320.0, dead), (740.0, dict(alive, level=6))]
+    before = own_state_notes(samples, 269.5, 365.0)
+    assert '5:00 时你还活着，5:20 时已阵亡' in before['这一停之后阵亡'] and '5:32' in before['这一停之后阵亡']
+    after = own_state_notes(samples, 365.0, 381.0)
+    assert '5:32' in after['刚复活'] and '暂停前最近一次' not in after
+    assert own_state_notes(samples, 600.0, 700.0) is None
+    assert own_state_notes(samples, 739.0, 800.0)['这一停之后的采样'] == '12:20 你 6 级，活着'
+    assert own_state_notes([], 10, 20) is None
+
+
+def test_own_state_samples_require_their_checksums(tmp_path):
+    import pytest
+    from lol_coach.coach_edition import own_state_samples
+    from lol_coach.reasoning_frame import digest
+    value = {'level': 4, 'is_dead': False, 'respawn_timer_seconds': None, 'inventory': [], 'creep_score': 0,
+             'summoner_spells': ['Ignite', 'Flash'],
+             'rune_ids': {'keystone': 8010, 'primaryRuneTree': 8000, 'secondaryRuneTree': 8400}}
+    row = {'source': 'native_replay_liveclient_allplayers_self', 'time': 300.0, 'value': value,
+           'sha256': digest(dict(replay='r', team=100, entity='0x1', time=300.0, value=value))}
+    folder = tmp_path / 'r' / '0x1'
+    folder.mkdir(parents=True)
+    receipt = {'schema': 'own-replay-state/v1', 'source_sha256': 'r', 'entity_id': '0x1', 'team_id': 100,
+               'samples': [row]}
+    (folder / 'native_replay_liveclient_allplayers_self.json').write_text(json.dumps(receipt), encoding='utf-8')
+    assert own_state_samples(tmp_path, 'r', '0x1', 100) == [(300.0, value)]
+    assert own_state_samples(tmp_path, 'r', '0x2', 100) == []
+    with pytest.raises(ValueError):
+        own_state_samples(tmp_path, 'r', '0x1', 200)
+    row['value'] = dict(value, level=5)
+    (folder / 'native_replay_liveclient_allplayers_self.json').write_text(json.dumps(receipt), encoding='utf-8')
+    with pytest.raises(ValueError):
+        own_state_samples(tmp_path, 'r', '0x1', 100)
