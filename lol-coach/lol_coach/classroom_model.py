@@ -2,15 +2,16 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 
-from . import player_dialogue
+from . import coach_edition, player_dialogue
 from .model_api import ModelAPIError
 from .classroom_edition import classroom_checkpoint, classroom_reason
 from .scoped_coaching import classroom_turn
 
 
 class ClassroomModel:
-    def __init__(self, client_factory, session, store):
+    def __init__(self, client_factory, session, store, chapters=None):
         self.client_factory = client_factory
+        self.chapters = chapters or {}
         self.session = session
         self.store = store
         self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix='classroom-reply')
@@ -42,7 +43,13 @@ class ClassroomModel:
             if sealed.get('schema') == 'personal-brief/v1':
                 why = classroom_reason(self.session, step, sealed)
                 sealed = {**sealed, 'recommendation': {'why': why}}
-            reply=classroom_turn(self.client_factory,bundle['frame'],sealed,req['messages'][-1]['content'])
+            question = req['messages'][-1]['content']
+            reply=classroom_turn(self.client_factory,bundle['frame'],sealed,question)
+            if reply['basis'] == 'limited':
+                # Fact-checked answers stay first; the coach edition replaces only the short sealed fallbacks.
+                coached = coach_edition.answer(self.chapters.get(step), question)
+                if coached:
+                    reply = dict(reply=coached, basis='limited', fact_refs=[])
             player_dialogue.submit_reply(self.session, step, request_id, reply, store=self.store)
         except ModelAPIError as exc:
             failure, detail = 'service_error', str(exc)

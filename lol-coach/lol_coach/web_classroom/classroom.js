@@ -78,6 +78,7 @@ const state = {
   speech: null,
   map: null,
   coach: new Map(),
+  ratings: new Map(),
   coachEdition: null
 };
 const gameName = (id) => names[id] || id || '未知';
@@ -716,7 +717,63 @@ function teaching() {
     originalNotes(content, [l.first_step, l.why, conditions, ...(l.options || []).map(o => o.action)]);
     if (!content.children.length) content.append(el('p', '这个时刻的讲解没有可显示的内容。', 'empty'));
   }
+  if (content.querySelector(':scope > :not(.empty)')) ratingBar(content);
   content.scrollTop = 0;
+}
+const RATING_CHOICES = ['讲得对', '太保守', '判断错', '没用'];
+function redrawKeepingScroll() {
+  const top = $('teaching').scrollTop;
+  teaching();
+  $('teaching').scrollTop = top;
+}
+function ratingBar(content) {
+  const step = state.step,
+    part = state.tab,
+    rated = state.ratings.get(step);
+  const box = el('form', null, 'rating');
+  box.append(el('span', '这段讲得：', 'rating-label'));
+  const current = rated?.[part];
+  const note = el('input');
+  note.type = 'text';
+  note.maxLength = 500;
+  note.placeholder = '可选：一句话说哪里不对';
+  note.value = current?.note || '';
+  const status = el('span', current ? '已记下：' + current.rating : '', 'rating-status');
+  for (const choice of RATING_CHOICES) {
+    const b = el('button', choice);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(current?.rating === choice));
+    b.onclick = () => saveRating(step, part, choice, note.value);
+    box.append(b);
+  }
+  box.onsubmit = (event) => {
+    event.preventDefault();
+    const chosen = state.ratings.get(step)?.[part]?.rating;
+    if (chosen) saveRating(step, part, chosen, note.value);
+    else status.textContent = '先选一个评价';
+  };
+  box.append(note, status);
+  content.append(box);
+  if (rated === undefined) loadRatings(step);
+}
+async function loadRatings(step) {
+  state.ratings.set(step, null);
+  try {
+    const body = await api(apiStep(step, '/rating'));
+    state.ratings.set(step, body.ratings);
+    if (step === state.step && Object.keys(body.ratings).length) redrawKeepingScroll();
+  } catch {
+    state.ratings.delete(step);
+  }
+}
+async function saveRating(step, part, rating, note) {
+  try {
+    const body = await api(apiStep(step, '/rating'), jsonRequest('POST', { part, rating, note: note.trim() }));
+    state.ratings.set(step, body.ratings);
+    if (step === state.step && state.tab === part) redrawKeepingScroll();
+  } catch (e) {
+    notify('评价没有保存：' + e.message);
+  }
 }
 function originalNotes(content, entries) {
   const annotated = [...new Set(entries.filter(t => t && studentText(t) !== t.trim()))];
@@ -755,11 +812,19 @@ function coachView(content) {
     content.append(el('h4', '接下来怎么打'), plan);
   }
   if (c.common_mistake) content.append(callout('常见错误', c.common_mistake));
+  if (c.attack_window) {
+    const w = c.attack_window;
+    content.append(el('h4', '进攻窗口：' + w.verdict));
+    const items = el('ul', null, 'coach-list');
+    for (const [label, text] of [['什么时候', w.when], ['怎么打', w.how], ['风险', w.risk]])
+      items.append(el('li', label + '：' + text));
+    content.append(items);
+  }
   if (c.review) {
     content.append(el('h4', '你实际怎么做的'), el('p', c.review.what_you_did));
     content.append(callout('点评：' + c.review.verdict_label, c.review.verdict), callout('下次记住', c.review.takeaway));
   }
-  if (c.limits) content.append(el('p', '证据边界：' + c.limits, 'coach-limits'));
+  if (c.limits) content.append(el('p', '证据边界：' + c.limits.replace(/^(?:证据边界[：:]\s*)+/, ''), 'coach-limits'));
 }
 async function showCoach(keepPlaying = false) {
   if (!state.frame || !state.session?.coach_edition) return;

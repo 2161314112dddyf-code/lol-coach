@@ -43,6 +43,10 @@ LATIN_CHAMPION = re.compile(r'(?<![A-Za-z])(' + '|'.join(sorted(NICKNAMES, key=l
 
 ANSWER_FIELDS = ('objective', 'immediate_action', 'open_questions')
 OPENING_SECONDS = 90
+WALK_SPEED = 550  # faster than a support walks at this stage of the game
+RECALL_GAP = (7.5, 9.0)  # seconds without commands before reappearing in the fountain
+ULT_GAP = (1.5, 3.0)
+PANTHEON_ULT_RANGE = 5500
 JUMP_UNITS, JUMP_SPEED = 1500, 1000  # game units; walking never covers this in one sample gap
 
 
@@ -81,7 +85,23 @@ def _clock(seconds):
     return f'{seconds // 60}:{seconds % 60:02d}'
 
 
-def execution_summary(execution, player_id, fountain=(394, 462)):
+def classify_jump(gap, units, home, champion=None):
+    """Read a position jump from timing alone; the replay adapter has no death or recall event.
+
+    Recall channels 8 seconds with no move commands, so its gap is about 8 seconds. A longer silent
+    gap that ends in the fountain fits waiting to respawn. Pantheon's ultimate lands after a short
+    channel within its range. Anything else stays unexplained.
+    """
+    if home and RECALL_GAP[0] <= gap <= RECALL_GAP[1]:
+        return '很可能是回城（回城读条约8秒，期间没有操作记录，间隔与之相符）'
+    if home and gap > RECALL_GAP[1]:
+        return '很可能是阵亡后在泉水复活（无记录的间隔比回城读条长）'
+    if not home and champion == 'Pantheon' and ULT_GAP[0] <= gap <= ULT_GAP[1] and units <= PANTHEON_ULT_RANGE:
+        return '很可能是潘森大招落地（短暂读条后远距离落下，距离在大招范围内）'
+    return '原因无法判断（可能是传送、阵亡复活或记录异常），不要据此点评'
+
+
+def execution_summary(execution, player_id, fountain=(394, 462), champion=None):
     """Compact, player-facing account of what the replay shows after the stop."""
     if not execution:
         return None
@@ -102,12 +122,14 @@ def execution_summary(execution, player_id, fountain=(394, 462)):
         jumps = []
         for a, b in zip(own, own[1:]):
             d, dt = math.dist(a['observed_xz'], b['observed_xz']), b['at'] - a['at']
-            if d > JUMP_UNITS and d / max(dt, 1e-3) > JUMP_SPEED:
-                where = '，落点在己方泉水' if math.dist(b['observed_xz'], fountain) < 1500 else ''
-                jumps.append(f'{_clock(a["at"])} 后约{round(dt)}秒内位置跳动约{round(d)}码{where}')
+            home = math.dist(b['observed_xz'], fountain) < 1500
+            speed = d / max(dt, 1e-3)
+            # A silent gap that ends in the fountain can average under JUMP_SPEED (a long respawn wait).
+            if d > JUMP_UNITS and (speed > JUMP_SPEED or home and dt >= RECALL_GAP[0] and speed > WALK_SPEED):
+                jumps.append(f'{_clock(a["at"])} 后约{round(dt)}秒内位置跳动约{round(d)}码'
+                             f'{"，落点在己方泉水" if home else ""}：{classify_jump(dt, d, home, champion)}')
         if jumps:
             out['位置跳变'] = jumps
-            out['跳变说明'] = '跳动快过走路，可能是回城、阵亡后复活、传送或大招落地；回放这一项没有区分是哪一种'
     seen = [r for r in rows if r['kind'] == 'nearby_opponent_seen_by_team']
     if seen:
         lines = []
@@ -192,7 +214,8 @@ def load_course(session, external_champions):
                 sealed[f'{key}.{part}'] = value
         exe_path = folder / 'execution.json'
         execution = json.loads(exe_path.read_text(encoding='utf-8')) if exe_path.exists() else None
-        summary = execution_summary(execution, execution['player_entity_id']) if execution else None
+        summary = (execution_summary(execution, execution['player_entity_id'],
+                                     champion=header['verified_subject']['local_champion']) if execution else None)
         stops.append(Stop(ch['step'], ch['clock'], ch['lesson'], ch['review'], sealed, summary))
     roster = subject['roster']
     lineup = [{'英雄': NICKNAMES.get(r['champion'], r['champion']),
@@ -214,6 +237,7 @@ def chapter_text(chapter):
     parts = [chapter['title'], chapter['situation'], chapter['call'], *chapter['why'],
              chapter['matchup_note'], *(f"{r['see']} {r['do']}" for r in chapter['if_then']),
              chapter['next_look'], *chapter.get('plan_ahead', ()), chapter.get('common_mistake', ''),
+             *(chapter.get('attack_window') or {}).values(),
              chapter['limits']]
     review = chapter.get('review')
     if review:
@@ -244,7 +268,7 @@ def program_check(chapter, allowed_numbers, *, has_review):
 CHAPTER_SCHEMA = {
     'type': 'object', 'additionalProperties': False,
     'required': ['title', 'situation', 'call', 'why', 'matchup_note', 'if_then', 'next_look', 'plan_ahead',
-                 'common_mistake', 'review', 'limits', 'habit_tags'],
+                 'common_mistake', 'attack_window', 'review', 'limits', 'habit_tags'],
     'properties': {
         'title': {'type': 'string', 'minLength': 4, 'maxLength': 24},
         'situation': {'type': 'string', 'minLength': 30},
@@ -257,6 +281,12 @@ CHAPTER_SCHEMA = {
         'next_look': {'type': 'string', 'minLength': 6},
         'plan_ahead': {'type': 'array', 'minItems': 2, 'maxItems': 3, 'items': {'type': 'string', 'minLength': 10}},
         'common_mistake': {'type': 'string', 'minLength': 20},
+        'attack_window': {'type': 'object', 'additionalProperties': False,
+                          'required': ['verdict', 'when', 'how', 'risk'],
+                          'properties': {'verdict': {'enum': ['可以打', '有条件可以打', '这一停不该打']},
+                                         'when': {'type': 'string', 'minLength': 8},
+                                         'how': {'type': 'string', 'minLength': 8},
+                                         'risk': {'type': 'string', 'minLength': 8}}},
         'review': {'anyOf': [{'type': 'null'}, {
             'type': 'object', 'additionalProperties': False,
             'required': ['what_you_did', 'verdict_label', 'verdict', 'takeaway'],
@@ -293,8 +323,10 @@ WRITER = f"""你是一位高分段英雄联盟教练，给一位高分段玩家�
 - if_then：2～4条“看到什么→就做什么”，每条必须是可以在画面上直接看到的信号。
 - next_look：下一眼该先看哪里、看什么。
 - plan_ahead：按照 call 走下去，接下来10～20秒分2～3步怎么打，每步写清目的（例如先到哪、等什么信号、再做什么）。
+- attack_window：每一停都要认真评估一次主动进攻或施压，不能默认“先别上”。verdict 选可以打、有条件可以打或这一停不该打；when 写在画面上看到什么时可以动手（例如塔姆不在大嘴身边、大嘴为补刀前压、女警同屏能跟伤害），how 写具体怎么打（用哪个技能先手、和谁配合、打完往哪撤），risk 写最大风险和对面的反手。按通用对位常识，潘森是前期强势的进攻型辅助，大嘴前期弱、靠后期；塔姆能吞队友救人，护盾和减速让先手容易被反打。这些是常识，不是本局记录，不能当成本局已经发生的事。“这一停不该打”时，when 写还差哪个条件。
+- 不要每停都写成“回女警身边、W留着”。如果这一停的动作确实和其他停点一样，call 用一句话带过，把篇幅放在这一停独有的信息和 attack_window 上。
 - common_mistake：这类局面同分段玩家最常犯的错，以及它会让对面得到什么。要结合本停的具体对手和位置讲，不要泛泛而谈。
-- 回放里有“位置跳变”时，按“跳变说明”理解，不要把跳变当成走路方向来点评。
+- 回放里有“位置跳变”时，每条后面已写明按时间判断的原因：照它讲，用“很可能”而不是断定，不要把跳变当成走路方向来点评。判断为阵亡时，这一停的点评要回到阵亡前的选择：哪一步让自己暴露、当时应该怎么做；判断为回城时，评价回城时机是否合理，不要当成被抓。
 - review：用“回放里的实际动作”和“事后讲评原稿”说明他实际做了什么。点评的标准是他的选择在当时是否合理，而不是是否照做了封存建议；正常操作（开局走向线上、回城后返回、跟随队友转线）不要因为和建议不一致就判错。位置跳到泉水时，说明可能是阵亡或回城，分别给一句建议，不要断定是哪一种。把他的第一条点地方向、总体移动方向、发的信号与 call 逐项对照，说清哪里一致、哪里不一致，再给 verdict_label（{'、'.join(VERDICTS)}）并解释（只有回放里没有本人移动时才用“无法判断”），最后给一条下局能练的 takeaway。输入里“回放里的实际动作”为 null 时 review 填 null。不能声称技能命中、击杀或他的意图。
 - limits：证据边界只在这里写一句，正文其他地方不要反复说“不能证明”。
 - habit_tags：从给定列表选1～2个最贴切的。
@@ -513,11 +545,16 @@ def render(course, results, diagnosis, *, diagnosis_ok=True):
         out += ['', f'**下一眼先看**　{c["next_look"]}', '', '**接下来怎么打**', '']
         out += [f'{i}. {x}' for i, x in enumerate(c.get('plan_ahead', ()), 1)]
         out += ['', f'**常见错误**　{c.get("common_mistake", "")}', '']
+        if c.get('attack_window'):
+            w = c['attack_window']
+            out += [f'**进攻窗口：{w["verdict"]}**', '', f'- 什么时候：{w["when"]}', f'- 怎么打：{w["how"]}',
+                    f'- 风险：{w["risk"]}', '']
         if c['review']:
             v = c['review']
             out += [f'**你实际怎么做的**　{v["what_you_did"]}', '',
                     f'**点评：{v["verdict_label"]}**　{v["verdict"]}', '', f'**下次记住**　{v["takeaway"]}', '']
-        out += [f'*证据边界：{c["limits"]}*', '']
+        limits = re.sub(r'^(?:证据边界[：:]\s*)+', '', c['limits'])
+        out += [f'*证据边界：{limits}*', '']
     return '\n'.join(out)
 
 
@@ -570,7 +607,55 @@ def spoken(chapter):
     parts = [chapter['call'], *chapter['why'], chapter.get('matchup_note', ''),
              *(f"看到{x['see'].removeprefix('看到')}，就{x['do']}" for x in chapter['if_then']),
              chapter['next_look'], *chapter.get('plan_ahead', ()), chapter.get('common_mistake', '')]
+    window = chapter.get('attack_window')
+    if window:
+        parts += [f"进攻窗口：{window['verdict']}。{window['when']}。{window['how']}。风险：{window['risk']}"]
     review = chapter.get('review')
     if review:
         parts += [review['what_you_did'], f"点评：{review['verdict_label']}。{review['verdict']}", review['takeaway']]
     return '\n'.join(p.strip() for p in parts if p and p.strip())
+
+
+# Questions a player asks in class, routed to the part of the coach chapter that answers them.
+# Checked in order; the first match wins.
+_ASK = (
+    ('review', r'我(?:当时|实际|那样|这样)?.{0,6}(?:做|走|打|选)得?(?:对|错|好|怎么样|行)|点评|我做的|我那步|我这步'),
+    ('attack_window', r'能不能打|能打吗|可以打|该不该打|进攻|换血|开团|击杀|上去打|打一套|压上去'),
+    ('common_mistake', r'常见错误|容易犯|容易错|别犯|新手'),
+    ('if_then', r'改选|换手|何时换|什么时候换|什么情况|如果.{0,12}(?:怎么办|呢)|看到.{0,12}(?:怎么办|呢)|万一'),
+    ('next_look', r'下一眼|看哪|先看|注意什么|盯着'),
+    ('plan_ahead', r'接下来|之后|然后|下一步|先做什么|怎么走|怎么打|怎么做|后续'),
+    ('matchup_note', r'对位|对线|对面.{0,4}(?:英雄|阵容)|克制'),
+    ('why', r'为什么|为啥|理由|凭什么|依据'),
+    ('limits', r'证据|能证明|确定吗|确定不|回放.{0,4}(?:看得到|能看|证明)'),
+)
+
+
+def answer(chapter, question):
+    """Answer a classroom question from an accepted coach chapter, or None when it does not cover it.
+
+    The coach chapter is model reasoning reviewed against the sealed facts, so the reply says where it comes from.
+    """
+    if not chapter:
+        return None
+    for part, pattern in _ASK:
+        if not re.search(pattern, question):
+            continue
+        if part == 'review':
+            r = chapter.get('review')
+            text = f"{r['what_you_did']} 点评：{r['verdict_label']}。{r['verdict']} 下次记住：{r['takeaway']}" if r else None
+        elif part == 'attack_window':
+            w = chapter.get('attack_window')
+            text = f"{w['verdict']}。什么时候：{w['when']}。怎么打：{w['how']}。风险：{w['risk']}" if w else None
+        elif part == 'if_then':
+            text = ' '.join(f"看到{x['see'].removeprefix('看到')}，就{x['do']}。" for x in chapter['if_then'])
+        elif part == 'plan_ahead':
+            text = ' '.join([chapter['call'], *chapter.get('plan_ahead', ())])
+        elif part == 'why':
+            text = ' '.join([chapter['call'], *chapter['why']])
+        else:
+            text = chapter.get(part)
+        if text and text.strip():
+            text = re.sub(r'。{2,}', '。', text.strip())
+            return '按教练版讲稿（模型推演，已对照本停记录复核）：' + text
+    return None

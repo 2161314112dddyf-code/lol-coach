@@ -344,3 +344,60 @@ def test_published_rejects_a_different_course_and_unaccepted_stops(tmp_path):
     good = coach_folder(tmp_path / 'z', session)
     assert coach_edition.find_published(tmp_path / 'z', session) == good
     assert coach_edition.find_published(tmp_path / 'x', session) is None
+
+
+def test_ratings_are_saved_outside_the_session_and_read_back(tmp_path, monkeypatch):
+    with classroom(tmp_path, monkeypatch) as (request, session, store):
+        route = '/api/steps/1/rating'
+        assert request('GET', route)[1] == {'ratings': {}, 'choices': ['讲得对', '太保守', '判断错', '没用']}
+        assert request('POST', route, {'part': 'before', 'rating': '很好'})[0] == 400
+        assert request('POST', route, {'part': 'nowhere', 'rating': '没用'})[0] == 400
+        assert request('POST', route, {'part': 'before', 'rating': '没用', 'extra': 'x'})[0] == 400
+        assert request('POST', route, {'part': 'before', 'rating': '没用', 'note': 'x' * 501})[0] == 400
+        assert request('POST', route, {'part': 'coach', 'rating': '没用'})[0] == 404  # no coach edition here
+        assert request('POST', route, {'part': 'before', 'rating': '没用'},
+                       {'Origin': 'https://other.invalid'})[0] == 403
+        status, body = request('POST', route, {'part': 'before', 'rating': '太保守', 'note': '这里该打'})
+        assert status == 200 and body['ratings']['before']['rating'] == '太保守'
+        request('POST', route, {'part': 'before', 'rating': '判断错'})
+        assert request('GET', route)[1]['ratings']['before'] == {**request('GET', route)[1]['ratings']['before'],
+                                                                 'rating': '判断错', 'note': ''}
+        request('POST', '/api/steps/2/rating', {'part': 'after', 'rating': '讲得对', 'note': '准'})
+        summary = request('GET', '/api/ratings')[1]
+        assert summary['rated'] == 2 and summary['counts']['当时判断']['判断错'] == 1
+        assert summary['notes'] == [{'step': 2, 'part': '事后回看', 'rating': '讲得对', 'note': '准'}]
+        assert list((store / 'ratings').glob('*.json')) and not list(session.rglob('*rating*'))
+
+
+def test_ratings_refuse_a_store_inside_the_session(tmp_path):
+    import pytest
+    from lol_coach import lesson_ratings
+    from test_dialogue_session import sealed_session
+    session = tmp_path / 'session'
+    sealed_session(session)
+    with pytest.raises(ValueError):
+        lesson_ratings.save_rating(session / 'x', session, 1, 'before', '没用')
+
+
+def test_prerendered_coach_audio_is_played_only_while_its_text_matches(tmp_path, monkeypatch):
+    import hashlib
+    from pathlib import Path
+    from lol_coach import classroom_voice, coach_edition
+    from scripts.render_coach_audio import script_sha, stop_script
+    from test_dialogue_session import sealed_session
+    probe = tmp_path / 'probe'
+    sealed_session(probe)
+    folder = coach_folder(tmp_path, probe)
+    data = coach_edition.published(folder, probe)
+    monkeypatch.setattr(run_classroom.coach_edition, 'published', lambda f, session: data)
+    audio = folder / 'audio-neural'
+    audio.mkdir()
+    (audio / '01.wav').write_bytes(b'indextts')
+    row = {'file': '01.wav', 'clock': '00:20', 'script_sha256': script_sha(stop_script(data['chapters'][1])),
+           'audio_sha256': hashlib.sha256(b'indextts').hexdigest()}
+    (audio / 'audio.json').write_text(json.dumps({'stops': {'1': row}}), encoding='utf-8')
+    monkeypatch.setattr(classroom_voice, 'render_text', lambda text: b'system')
+    with classroom(tmp_path / 'c', monkeypatch, coach_dir=folder) as (request, _, _):
+        assert request('GET', '/api/steps/1/voice?phase=coach') == (200, b'indextts')
+        data['chapters'][1]['call'] = '改过的讲稿。'
+        assert request('GET', '/api/steps/1/voice?phase=coach') == (200, b'system')

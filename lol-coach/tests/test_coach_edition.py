@@ -12,7 +12,9 @@ def chapter(**over):
         'matchup_note': '按技能资料，塔姆Q射程900。', 'if_then': [{'see': '看到大嘴前压', 'do': '准备W'} ,
                                                          {'see': '看到塔姆靠近', 'do': '和女警一起退'}],
         'next_look': '先看女警的位置', 'plan_ahead': ['先回到女警身边的己方小兵一侧', '等大嘴为补刀前压时再看W能不能跟上'],
-        'common_mistake': '最常见的错是顺着旧指令继续走，让塔姆有机会先手。' * 2, 'review': {'what_you_did': '你实际朝南走了一段。' * 5, 'verdict_label': '做得对',
+        'common_mistake': '最常见的错是顺着旧指令继续走，让塔姆有机会先手。' * 2,
+        'attack_window': {'verdict': '有条件可以打', 'when': '塔姆不在大嘴身边且女警同屏', 'how': '用W晕大嘴，女警跟输出',
+                          'risk': '塔姆从侧面吞走大嘴反打'}, 'review': {'what_you_did': '你实际朝南走了一段。' * 5, 'verdict_label': '做得对',
                                             'verdict': '方向和建议一致。' * 10, 'takeaway': '下局先看射手再动。' * 4},
         'limits': '回放不能证明技能是否命中。', 'habit_tags': ['离开射手身边'],
     }
@@ -136,4 +138,34 @@ def test_execution_summary_flags_jump_to_fountain():
         'b': {'kind': 'own_position_and_command', 'at': 591.0, 'observed_xz': [394, 462]}}}
     s = ce.execution_summary(execution, 'me')
     assert s['第一条点地指令'] == '点在脚下（相当于停下）'
-    assert '落点在己方泉水' in s['位置跳变'][0] and '回城' in s['跳变说明']
+    assert '落点在己方泉水' in s['位置跳变'][0] and '很可能是回城' in s['位置跳变'][0]
+
+
+def test_classify_jump_by_silent_gap():
+    assert '回城' in ce.classify_jump(8.02, 12814, True)
+    assert '阵亡' in ce.classify_jump(16.0, 10921, True)
+    assert '潘森大招' in ce.classify_jump(2.21, 5245, False, 'Pantheon')
+    assert '无法判断' in ce.classify_jump(2.21, 5245, False, 'Caitlyn')
+    assert '无法判断' in ce.classify_jump(0.03, 4252, False, 'Pantheon')
+
+
+def test_slow_average_gap_into_fountain_still_counts_as_a_jump():
+    execution = {'decision_at': 806.0, 'observed_through': 836.0, 'player_entity_id': 'me', 'actual': {
+        'a': {'kind': 'own_position_and_command', 'at': 811.4, 'observed_xz': [11284, 1290]},
+        'b': {'kind': 'own_position_and_command', 'at': 827.4, 'observed_xz': [394, 462]}}}
+    s = ce.execution_summary(execution, 'me')
+    assert '很可能是阵亡' in s['位置跳变'][0]
+
+
+def test_answer_routes_questions_to_the_matching_part_of_the_chapter():
+    from lol_coach.coach_edition import answer
+    chapter = {'call': '先折回。', 'why': ['女警血少'], 'if_then': [{'see': '大嘴前压', 'do': '留W'}],
+               'next_look': '看女警', 'plan_ahead': ['回线'], 'common_mistake': '追太深', 'matchup_note': '',
+               'limits': '看不到技能', 'review': None,
+               'attack_window': {'verdict': '这一停不该打', 'when': '无', 'how': '无', 'risk': '被包'}}
+    assert '女警血少' in answer(chapter, '为啥这么走')
+    assert '这一停不该打' in answer(chapter, '能不能打？')
+    assert '看到大嘴前压，就留W' in answer(chapter, '万一他们压上来呢')
+    assert answer(chapter, '我当时做得对吗') is None  # no review in this chapter
+    assert answer(chapter, '对线怎么想') is None  # empty matchup note
+    assert answer(None, '为什么') is None and answer(chapter, '金币多少') is None

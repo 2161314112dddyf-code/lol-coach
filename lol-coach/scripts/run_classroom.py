@@ -13,17 +13,18 @@ import sys
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from lol_coach import (classroom_assets, classroom_narration, classroom_view, classroom_voice, coach_edition,
-                       player_dialogue)
+                       lesson_ratings, player_dialogue)
 from lol_coach.classroom_clock import ReplayClock, resolve_replay
 from lol_coach.classroom_model import ClassroomModel
 from lol_coach.dialogue_session import load_checkpoint
 from lol_coach.round_chain import _source
 from lol_coach.file_model_bridge import ROOT, file_sha256
+from scripts.render_coach_audio import recorded_stop, stop_script
 
 
 DEFAULT_SESSION = ROOT / 'data/private/reasoning_sessions/course-blue-edition-1207-r2'
 STATIC = ROOT / 'lol_coach/web_classroom'
-STEP_ROUTE = re.compile(r'/api/steps/([1-9][0-9]{0,5})(?:/(review|coach|dialogue(?:/retry)?|voice))?')
+STEP_ROUTE = re.compile(r'/api/steps/([1-9][0-9]{0,5})(?:/(review|coach|dialogue(?:/retry)?|voice|rating))?')
 INLINE = re.compile(rb'<(script|style)>(.*?)</\1>', re.S)
 GAME_IMAGE = re.compile(r'/assets/(map11\.png|champions/[A-Za-z0-9_-]+\.png|splashes/[A-Za-z0-9_-]+\.jpg)')
 MAX_BODY = 64 * 1024
@@ -64,10 +65,11 @@ def make_server(session, port=8765, *, static_dir=STATIC, store=None, replay=Non
         raise ValueError('读取期间会话清单已改变，请重开课堂。')
     if local_answers and model_api_factory is not None:
         raise ValueError('本机答疑与外部服务不能同时启用。')
-    coach = ClassroomModel(model_api_factory, session, store) if model_api_factory or local_answers else None
+    edition = coach_edition.published(coach_dir, session) if coach_dir else None
+    coach = (ClassroomModel(model_api_factory, session, store, (edition or {}).get('chapters'))
+             if model_api_factory or local_answers else None)
     if coach:
         summary['dialogue_provider'] = 'sealed_local' if local_answers else 'deepseek'
-    edition = coach_edition.published(coach_dir, session) if coach_dir else None
     if edition:
         summary['coach_edition'] = True
     known_steps = {row['step'] for row in summary.get('stops') or ()}
@@ -149,6 +151,20 @@ def make_server(session, port=8765, *, static_dir=STATIC, store=None, replay=Non
                 raise RequestError(400, '提问字段无效。')
             return payload[key]
 
+        def _fields(self, required, optional=()):
+            if self.body is None:
+                raise RequestError(413, '请求大小无效。')
+            if self.headers.get_content_type() != 'application/json':
+                raise RequestError(415, '请求需要使用 JSON。')
+            try:
+                payload = json.loads(self.body.decode('utf-8'))
+            except (ValueError, RecursionError):
+                raise RequestError(400, 'JSON 内容无效。') from None
+            if (not isinstance(payload, dict) or not set(required) <= set(payload) <= set(required) | set(optional)
+                    or not all(isinstance(v, str) for v in payload.values())):
+                raise RequestError(400, '请求字段无效。')
+            return payload
+
         def _route(self):
             self.body = None
             if self.command in ('POST', 'DELETE'):
@@ -205,6 +221,9 @@ def make_server(session, port=8765, *, static_dir=STATIC, store=None, replay=Non
                     raise RequestError(404, '本课堂没有配套的教练版讲稿。')
                 return self._json({k: v for k, v in edition.items() if k != 'chapters'}
                                   | {'steps': sorted(edition['chapters'])})
+            if path == '/api/ratings' and read:
+                return self._json(lesson_ratings.summary(player_dialogue.DEFAULT_STORE if store is None else store,
+                                                         session))
             route = STEP_ROUTE.fullmatch(path)
             if route:
                 step, section = int(route[1]), route[2]
@@ -228,7 +247,11 @@ def make_server(session, port=8765, *, static_dir=STATIC, store=None, replay=Non
                     elif params == {'phase': ['after']}:
                         script = classroom_voice.review_text(classroom_view.step_review(session, step))
                     elif params == {'phase': ['coach']} and (edition or {}).get('chapters', {}).get(step):
-                        script = classroom_voice.spoken_coaching(coach_edition.spoken(edition['chapters'][step]))
+                        script = stop_script(edition['chapters'][step])
+                        recorded = next(filter(None, (recorded_stop(coach_dir, engine, step, script)
+                                                      for engine in ('neural', 'system'))), None)
+                        if recorded:
+                            return self._send(200, recorded, 'audio/wav')
                     else:
                         raise RequestError(400, '请选择事前讲解、事后回看或教练版。')
                     if not script:
@@ -238,6 +261,21 @@ def make_server(session, port=8765, *, static_dir=STATIC, store=None, replay=Non
                     audio = classroom_voice.render_text(script)
                     voice_renders.add(script)
                     return self._send(200, audio, 'audio/wav')
+                if section == 'rating':
+                    rating_store = player_dialogue.DEFAULT_STORE if store is None else store
+                    if self.command == 'POST':
+                        body = self._fields(('part', 'rating'), ('note',))
+                        if body['part'] == 'coach' and not (edition or {}).get('chapters', {}).get(step):
+                            raise RequestError(404, '这一停没有教练版讲稿。')
+                        try:
+                            saved = lesson_ratings.save_rating(rating_store, session, step, body['part'],
+                                                               body['rating'], body.get('note', ''))
+                        except ValueError as exc:
+                            raise RequestError(400, str(exc)) from None
+                        return self._json({'ratings': saved})
+                    if read:
+                        return self._json({'ratings': lesson_ratings.step_ratings(rating_store, session, step),
+                                           'choices': list(lesson_ratings.RATINGS)})
                 if section in ('dialogue', 'dialogue/retry'):
                     if section == 'dialogue/retry':
                         if self.command != 'POST' or coach is None:

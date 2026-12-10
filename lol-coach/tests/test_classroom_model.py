@@ -140,3 +140,27 @@ def test_offline_worker_answers_from_seal_and_local_fact_without_provider(tmp_pa
         assert request('POST',API,dict(question='我的金币是多少？'))[0]==202
         _,second=until(request,lambda t:len(t)==2 and t[-1]['teacher'])
         assert '100' in second['teacher']
+
+
+def test_offline_answers_prefer_the_coach_edition_over_short_sealed_fallbacks(tmp_path, monkeypatch):
+    from pathlib import Path
+    from lol_coach import coach_edition
+    from test_classroom_http import coach_folder
+    from test_dialogue_session import sealed_session
+    probe = tmp_path / 'probe'
+    sealed_session(probe)
+    data = coach_edition.published(coach_folder(tmp_path, probe), probe)
+    data['chapters'][1]['attack_window'] = {'verdict': '有条件可以打', 'when': '大嘴交了闪现', 'how': '潘森先手',
+                                            'risk': '塔姆吞人'}
+    monkeypatch.setattr(coach_edition, 'published', lambda folder, session: data)
+    monkeypatch.setattr(model_api.ModelAPI, 'from_env', lambda *a, **k: (_ for _ in ()).throw(AssertionError()))
+    with classroom(tmp_path / 'c', monkeypatch, local_answers=True, coach_dir=Path('verified')) as (request, _, _):
+        request('POST', API, dict(question='为什么选这一步？'))
+        first, = until(request, lambda t: t and t[-1]['teacher'])
+        assert first['teacher'].startswith('按教练版讲稿') and '先折回。' in first['teacher']
+        request('POST', API, dict(question='这里能不能打？'))
+        _, second = until(request, lambda t: len(t) == 2 and t[-1]['teacher'])
+        assert '有条件可以打' in second['teacher'] and '塔姆吞人' in second['teacher']
+        request('POST', API, dict(question='我的金币是多少？'))
+        *_, third = until(request, lambda t: len(t) == 3 and t[-1]['teacher'])
+        assert '100' in third['teacher'] and not third['teacher'].startswith('按教练版')
