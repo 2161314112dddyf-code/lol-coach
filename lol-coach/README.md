@@ -24,6 +24,20 @@
 
 地图下方列出上、中、下三路已知存活的己方兵数。地图上的数字表示聚在一起的只数，虚线表示其中含按移动路径估算的位置。已知清空或缺少存活证据的营地默认隐藏，可在“图层”中打开参考位置，点营地查最后一次记录。本方视野的亮区按可用视野来源和地形估算，暗区表示缺少覆盖证据。敌方英雄按本方实际可见记录显示。
 
+如果 `data/private/coach-edition-*` 里有用这份讲义生成的教练版讲稿，课堂会自动加载，讲解区多出“教练版”标签，“对局概览”里显示整局诊断，点诊断里的时刻可直接跳到那一停。也可用 `--coach-edition 目录` 指定。讲义版本不符的讲稿不会加载。生成教练版讲稿：
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.build_coach_edition $session --kits "$session/05/bundle.json" --output data/private/coach-edition-<日期> --writer-model deepseek-flash --reviewer-model deepseek-flash
+```
+
+用本机 IndexTTS 给教练版配音（每停一个 WAV，另有整段音轨和字幕，存进教练版目录的 `audio-neural`）。课堂的“朗读讲解”在教练版标签下会优先播放这些录音；讲稿改过的停点自动退回系统语音：
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 -m scripts.render_coach_audio $session --clip-cache data/private/local_voice/coach-clips.sqlite
+```
+
+每段讲解下方有“讲得对 / 太保守 / 判断错 / 没用”四个评价和一句备注，事前、事后、教练版分开记。评价存在 `data/private/lesson_dialogues/ratings/`，不写进封存课程；`http://127.0.0.1:<端口>/api/ratings` 可看汇总。用 `--local-answers` 时，问“为什么 / 能不能打 / 接下来怎么打 / 万一……”这类问题，若本停有教练版讲稿，会用讲稿对应段落作答，并标明是模型推演；问具体距离、金币等可核对的事实仍按本机记录回答。
+
 点一种走法可以带着它提问，按发送保存玩家原话。网页和本项目 Codex 共用同一份问答记录。主模型接手待答问题后，浏览器会自动显示答复，也可点“复制给 Codex”把问题带回本项目聊天。“事后回看”展示后来发生的事，“朗读讲解”读当前标签。按左右方向键可前后切换讲解，按 `/` 可提问。
 
 ### 从自己的回放生成课程
@@ -181,7 +195,7 @@ New-Item -ItemType File -Force data/private/review_sources/poller-20261113/STOP
 
 ```powershell
 $r = (Get-Item -LiteralPath (Read-Host '要复盘的 .rofl 文件路径')).FullName
-.venv/Scripts/python.exe -m scripts.refresh_review_sources --replay $r --game-dir 'D:/WeGameApps/英雄联盟/Game'
+.venv/Scripts/python.exe -m scripts.refresh_review_sources --replay $r --game-dir 'C:/Riot Games/League of Legends/Game'
 ```
 
 按下节运行个人复盘时，会话从本地固定一份版本快照，每帧取本人的六枚符文、三枚碎片和当时装备。下列命令可用现成的 07:28 冻结帧，查询潘森 R 中心命中烬的条件伤害。省略 `--target` 和 `--hit` 可单查技能。传 `--assumptions-file` 可另算假设，例如 `{"effective_magic_resist":40,"target_health_fraction":0.3999}`。血量比例取命中前，0.4 表示恰好 40%。
@@ -199,7 +213,7 @@ data/private/agent_study_current/mcp-env/Scripts/python.exe -m scripts.inspect_a
 
 ```powershell
 $r = (Get-Item -LiteralPath (Read-Host '要复盘的 .rofl 文件路径')).FullName
-$game = 'D:/WeGameApps/英雄联盟/Game'
+$game = 'C:/Riot Games/League of Legends/Game'
 $py = 'data/private/agent_study_current/mcp-env/Scripts/python.exe'
 $log = Join-Path $game 'Logs/GameLogs/2026-11-14T20-24-44/2026-11-14T20-24-44_r3dlog.txt'
 $frames = 'data/private/reasoning/match-' + (New-Guid)
@@ -289,7 +303,7 @@ $frame = "data/private/reasoning/agent-study-320-$(New-Guid)"
 
 ```powershell
 .venv/Scripts/python.exe -m pip install ".[minimap,review-mcp]"
-$game = 'D:/WeGameApps/英雄联盟/Game'
+$game = 'C:/Riot Games/League of Legends/Game'
 $assets = 'data/private/minimap-20261113'
 .venv/Scripts/python.exe -m lol_coach.minimap_assets --game-dir $game --output $assets
 $out = 'data/private/reasoning_sessions/map-' + (New-Guid)

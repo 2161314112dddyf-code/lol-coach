@@ -76,7 +76,10 @@ const state = {
   history: [],
   posting: false,
   speech: null,
-  map: null
+  map: null,
+  coach: new Map(),
+  ratings: new Map(),
+  coachEdition: null
 };
 const gameName = (id) => names[id] || id || '未知';
 const actionNames = {
@@ -131,8 +134,19 @@ function notify(message) {
   $('notice').textContent = message;
   $('notice').hidden = !message;
 }
-async function api(path, options) {
-  const response = await fetch(path, options);
+async function api(path, options, timeout = 20000) {
+  const abort = new AbortController(),
+    timer = setTimeout(() => abort.abort(), timeout);
+  let response;
+  try {
+    response = await fetch(path, { ...options, signal: abort.signal });
+  } catch (error) {
+    throw new Error(
+      error.name === 'AbortError' ? '课堂服务响应超时，请稍后重试。' : '连不上本机课堂服务，请确认课堂窗口没有关闭后刷新页面。'
+    );
+  } finally {
+    clearTimeout(timer);
+  }
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
     throw new Error(error.error || error.message || '请求失败（' + response.status + '）');
@@ -174,6 +188,43 @@ function overview() {
   }
   content.append(roster);
   dialog('对局概览', content);
+  if (s.coach_edition) diagnosis(content);
+}
+async function diagnosis(content) {
+  try {
+    state.coachEdition ??= await api('/api/coach-edition');
+  } catch (error) {
+    content.append(el('p', '整局诊断读取失败。' + error.message, 'empty'));
+    return;
+  }
+  const d = state.coachEdition.diagnosis;
+  if (!d || !content.isConnected) return;
+  const box = el('section', null, 'coach-diagnosis');
+  box.append(el('h3', '整局诊断'));
+  const list = el('ol');
+  for (const p of d.problems) {
+    const item = el('li');
+    item.append(el('strong', p.title));
+    const where = el('p', null, 'coach-stops');
+    for (const step of p.stops) {
+      const row = state.session.stops.find((r) => r.step === step);
+      if (!row) continue;
+      const link = el('button', row.clock || clock(row.at), 'coach-stop');
+      link.type = 'button';
+      link.title = '打开第 ' + step + ' 停的教练版';
+      link.onclick = () => {
+        $('dialog').close();
+        select(step).then(() => showCoach());
+      };
+      where.append(link);
+    }
+    item.append(where, el('p', p.evidence), callout('为什么要紧', p.why_it_matters), callout('下局怎么练', p.drill));
+    list.append(item);
+  }
+  box.append(list);
+  if (d.strengths?.length) box.append(callout('做得好的地方', d.strengths.map((x) => x.point).join(' ')));
+  if (d.next_game_focus) box.append(callout('下一局只记一句', d.next_game_focus));
+  content.append(box);
 }
 function shortcuts() {
   const box = el('div');
@@ -302,6 +353,7 @@ async function select(step, auto = false) {
   state.step = step;
   state.frame = null;
   state.review = null;
+  const keepCoach = state.tab === 'coach';
   state.tab = 'before';
   state.waiting = false;
   state.history = [];
@@ -362,6 +414,7 @@ async function select(step, auto = false) {
     renderMap();
     teaching();
     choices();
+    if (keepCoach) showCoach(true);
     await loadHistory(serial);
   } catch (error) {
     if (serial === state.seq) notify('无法读取这个回合。' + error.message);
@@ -631,9 +684,15 @@ function teaching() {
   const content = $('teaching');
   content.replaceChildren();
   const after = state.tab === 'after';
-  $('before').setAttribute('aria-pressed', String(!after));
+  $('before').setAttribute('aria-pressed', String(state.tab === 'before'));
   $('after').setAttribute('aria-pressed', String(after));
-  if (after) {
+  $('coach').setAttribute('aria-pressed', String(state.tab === 'coach'));
+  const stop = state.session?.stops.find((row) => row.step === state.step),
+    coached = state.tab === 'coach' && state.coach.get(state.step);
+  if (stop) $('lesson-heading').textContent = coached ? coached.title : displayObservation(stop.title || '当前回合');
+  if (state.tab === 'coach') {
+    coachView(content);
+  } else if (after) {
     const r = state.review;
     if (!r) {
       content.append(el('p', '读取事后记录…', 'empty'));
@@ -658,7 +717,63 @@ function teaching() {
     originalNotes(content, [l.first_step, l.why, conditions, ...(l.options || []).map(o => o.action)]);
     if (!content.children.length) content.append(el('p', '这个时刻的讲解没有可显示的内容。', 'empty'));
   }
+  if (content.querySelector(':scope > :not(.empty)')) ratingBar(content);
   content.scrollTop = 0;
+}
+const RATING_CHOICES = ['讲得对', '太保守', '判断错', '没用'];
+function redrawKeepingScroll() {
+  const top = $('teaching').scrollTop;
+  teaching();
+  $('teaching').scrollTop = top;
+}
+function ratingBar(content) {
+  const step = state.step,
+    part = state.tab,
+    rated = state.ratings.get(step);
+  const box = el('form', null, 'rating');
+  box.append(el('span', '这段讲得：', 'rating-label'));
+  const current = rated?.[part];
+  const note = el('input');
+  note.type = 'text';
+  note.maxLength = 500;
+  note.placeholder = '可选：一句话说哪里不对';
+  note.value = current?.note || '';
+  const status = el('span', current ? '已记下：' + current.rating : '', 'rating-status');
+  for (const choice of RATING_CHOICES) {
+    const b = el('button', choice);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(current?.rating === choice));
+    b.onclick = () => saveRating(step, part, choice, note.value);
+    box.append(b);
+  }
+  box.onsubmit = (event) => {
+    event.preventDefault();
+    const chosen = state.ratings.get(step)?.[part]?.rating;
+    if (chosen) saveRating(step, part, chosen, note.value);
+    else status.textContent = '先选一个评价';
+  };
+  box.append(note, status);
+  content.append(box);
+  if (rated === undefined) loadRatings(step);
+}
+async function loadRatings(step) {
+  state.ratings.set(step, null);
+  try {
+    const body = await api(apiStep(step, '/rating'));
+    state.ratings.set(step, body.ratings);
+    if (step === state.step && Object.keys(body.ratings).length) redrawKeepingScroll();
+  } catch {
+    state.ratings.delete(step);
+  }
+}
+async function saveRating(step, part, rating, note) {
+  try {
+    const body = await api(apiStep(step, '/rating'), jsonRequest('POST', { part, rating, note: note.trim() }));
+    state.ratings.set(step, body.ratings);
+    if (step === state.step && state.tab === part) redrawKeepingScroll();
+  } catch (e) {
+    notify('评价没有保存：' + e.message);
+  }
 }
 function originalNotes(content, entries) {
   const annotated = [...new Set(entries.filter(t => t && studentText(t) !== t.trim()))];
@@ -672,6 +787,61 @@ function callout(label, body) {
   const c = el('div', null, 'switch');
   c.append(el('strong', label), document.createTextNode(studentText(body)));
   return c;
+}
+function coachView(content) {
+  const c = state.coach.get(state.step);
+  if (c === undefined) {
+    content.append(el('p', '读取教练版…', 'empty'));
+    return;
+  }
+  if (c === null) {
+    content.append(el('p', '这一停没有通过校验的教练版讲稿。', 'empty'));
+    return;
+  }
+  content.append(el('h3', c.call), el('p', c.situation));
+  const why = el('ul', null, 'coach-list');
+  for (const line of c.why) why.append(el('li', line));
+  content.append(el('h4', '为什么'), why);
+  if (c.matchup_note) content.append(callout('对位提示', c.matchup_note));
+  const branches = el('ul', null, 'coach-list');
+  for (const x of c.if_then) branches.append(el('li', '看到' + x.see.replace(/^看到/, '') + ' → ' + x.do));
+  content.append(el('h4', '怎么变'), branches, callout('下一眼先看', c.next_look));
+  if (c.plan_ahead?.length) {
+    const plan = el('ol', null, 'coach-list');
+    for (const line of c.plan_ahead) plan.append(el('li', line));
+    content.append(el('h4', '接下来怎么打'), plan);
+  }
+  if (c.common_mistake) content.append(callout('常见错误', c.common_mistake));
+  if (c.attack_window) {
+    const w = c.attack_window;
+    content.append(el('h4', '进攻窗口：' + w.verdict));
+    const items = el('ul', null, 'coach-list');
+    for (const [label, text] of [['什么时候', w.when], ['怎么打', w.how], ['风险', w.risk]])
+      items.append(el('li', label + '：' + text));
+    content.append(items);
+  }
+  if (c.review) {
+    content.append(el('h4', '你实际怎么做的'), el('p', c.review.what_you_did));
+    content.append(callout('点评：' + c.review.verdict_label, c.review.verdict), callout('下次记住', c.review.takeaway));
+  }
+  if (c.limits) content.append(el('p', '证据边界：' + c.limits.replace(/^(?:证据边界[：:]\s*)+/, ''), 'coach-limits'));
+}
+async function showCoach(keepPlaying = false) {
+  if (!state.frame || !state.session?.coach_edition) return;
+  if (keepPlaying !== true) stopPlay();
+  cancelVoice();
+  state.tab = 'coach';
+  teaching();
+  if (state.coach.has(state.step)) return;
+  const serial = state.seq,
+    step = state.step;
+  try {
+    const chapter = await api(apiStep(step, '/coach'));
+    state.coach.set(step, chapter);
+  } catch {
+    state.coach.set(step, null);
+  }
+  if (serial === state.seq && state.tab === 'coach') teaching();
 }
 async function showReview() {
   if (!state.frame) return;
@@ -916,6 +1086,7 @@ function bind() {
     }
   };
   $('after').onclick = showReview;
+  $('coach').onclick = showCoach;
   $('speak').onclick = speak;
   $('focus').onclick = () => {
     state.zoom = !state.zoom;
@@ -982,6 +1153,7 @@ function bind() {
     if (state.waiting && !state.posting && !document.hidden) loadHistory();
   }, 2800);
   $('rift').onerror = () => {
+    $('rift').hidden = true;
     $('map-error').textContent = '本机未找到与本局版本匹配的地图底图';
     $('map-error').hidden = false;
   };
@@ -1006,6 +1178,7 @@ async function start() {
       $('play').title = '逐秒播放小地图';
       $('scrub').setAttribute('aria-label', '地图游戏时钟');
     }
+    $('coach').hidden = !state.session.coach_edition;
     state.map = await api('/api/map').catch(() => null);
     $('rift').src = '/assets/map11.png';
     matchHeader();

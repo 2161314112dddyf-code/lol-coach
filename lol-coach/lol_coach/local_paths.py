@@ -14,7 +14,10 @@ import os
 from pathlib import Path
 
 _DEFAULT_REPLAY_DIR = Path.home() / "Documents" / "League of Legends" / "Replays"
-_DEFAULT_GAME_DIR = Path("C:/Riot Games/League of Legends/Game")
+# Windows is the supported client; elsewhere fall back to an absolute home path so a missing
+# setting still fails as "file not found" instead of resolving against the working directory.
+_DEFAULT_GAME_DIR = (Path("C:/Riot Games/League of Legends/Game") if os.name == "nt"
+                     else Path.home() / "Riot Games" / "League of Legends" / "Game")
 
 REPLAY_DIR = Path(os.environ.get("LOL_REPLAY_DIR", _DEFAULT_REPLAY_DIR))
 GAME_DIR = Path(os.environ.get("LOL_GAME_DIR", _DEFAULT_GAME_DIR))
